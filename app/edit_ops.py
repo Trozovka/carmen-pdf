@@ -1,0 +1,383 @@
+"""
+PyMuPDF-based Edit-mode operations: text, shapes, images, and (later
+stages) redaction, annotations, forms, links, find & replace.
+
+Every function mutates the given fitz.Document IN PLACE and returns
+nothing -- the caller (app/api.py) holds one fitz.Document open for the
+whole editing session and only flushes it to disk on Save/Export, so a
+session of many small edits doesn't touch disk until the user is done.
+
+Coordinates are PDF points in fitz's own top-left-origin, y-down page
+coordinate system (fitz abstracts away the raw PDF spec's bottom-left/
+y-up convention) -- this matches HTML canvas / Fabric.js coordinates
+directly, so the frontend only needs a single scale factor, no y-flip.
+"""
+import re
+
+import fitz
+
+DEFAULT_FONT = "helv"
+
+# The 3 base-14 PDF font families with full bold/italic coverage --
+# PyMuPDF recognizes these short aliases without needing an embedded
+# font file, so text stays editable/selectable in any PDF viewer.
+_FONT_ALIASES = {
+    ("Helvetica", False, False): "helv",
+    ("Helvetica", True, False): "hebo",
+    ("Helvetica", False, True): "heit",
+    ("Helvetica", True, True): "hebi",
+    ("Times", False, False): "tiro",
+    ("Times", True, False): "tibo",
+    ("Times", False, True): "tiit",
+    ("Times", True, True): "tibi",
+    ("Courier", False, False): "cour",
+    ("Courier", True, False): "cobo",
+    ("Courier", False, True): "coit",
+    ("Courier", True, True): "cobi",
+}
+
+
+def resolve_font_name(family: str, bold: bool, italic: bool) -> str:
+    return _FONT_ALIASES.get((family, bold, italic), DEFAULT_FONT)
+
+
+class EditOpsError(Exception):
+    """User-facing failure -- message is safe to show as-is."""
+
+
+def _get_page(doc: fitz.Document, page_index: int) -> fitz.Page:
+    if page_index < 0 or page_index >= doc.page_count:
+        raise EditOpsError(f"Page {page_index + 1} doesn't exist in this document.")
+    return doc[page_index]
+
+
+def add_text(
+    doc: fitz.Document,
+    page_index: int,
+    x: float,
+    y: float,
+    text: str,
+    font_size: float = 14,
+    color: tuple[float, float, float] = (0, 0, 0),
+    font_family: str = "Helvetica",
+    bold: bool = False,
+    italic: bool = False,
+) -> None:
+    if not text.strip():
+        raise EditOpsError("Enter some text first.")
+    page = _get_page(doc, page_index)
+    fontname = resolve_font_name(font_family, bold, italic)
+    # insert_text's y is the text BASELINE, not the top-left corner --
+    # nudge down by roughly the font size so a click position reads as
+    # "top-left of the text" the way a user expects, matching how the
+    # Fabric.js overlay box is drawn.
+    page.insert_text((x, y + font_size), text, fontsize=font_size, color=color, fontname=fontname)
+
+
+def add_rectangle(
+    doc: fitz.Document,
+    page_index: int,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    stroke: tuple[float, float, float] | None = (0, 0, 0),
+    fill: tuple[float, float, float] | None = None,
+    width: float = 1.5,
+) -> None:
+    page = _get_page(doc, page_index)
+    page.draw_rect(fitz.Rect(x0, y0, x1, y1), color=stroke, fill=fill, width=width)
+
+
+def add_ellipse(
+    doc: fitz.Document,
+    page_index: int,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    stroke: tuple[float, float, float] | None = (0, 0, 0),
+    fill: tuple[float, float, float] | None = None,
+    width: float = 1.5,
+) -> None:
+    page = _get_page(doc, page_index)
+    page.draw_oval(fitz.Rect(x0, y0, x1, y1), color=stroke, fill=fill, width=width)
+
+
+def redact_area(
+    doc: fitz.Document,
+    page_index: int,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    fill: tuple[float, float, float] = (1, 1, 1),
+) -> None:
+    """Permanently removes text/vector content within one precise box
+    and covers it with a solid fill -- NOT just a visual overlay. Used
+    internally by click-to-edit-existing-text, which already knows the
+    exact bounding box to clear. The user-facing Eraser tool uses
+    erase_stroke() below instead (freehand, not a single rectangle)."""
+    page = _get_page(doc, page_index)
+    page.add_redact_annot(fitz.Rect(x0, y0, x1, y1), fill=fill)
+    page.apply_redactions()
+
+
+def erase_stroke(
+    doc: fitz.Document,
+    page_index: int,
+    points: list[tuple[float, float]],
+    brush_width: float = 12,
+    fill: tuple[float, float, float] = (1, 1, 1),
+) -> None:
+    """MS-Paint-eraser-style redaction: permanently removes text/vector
+    content along a dragged freehand path, not just one rectangle --
+    NOT a visual overlay either. One small square redaction per point
+    along the stroke (the frontend samples points densely enough on
+    mousemove that the union approximates the actual brush path), then
+    a single apply_redactions() pass. PyMuPDF's own defaults (used
+    here) actually strip the underlying text and line art rather than
+    merely drawing over them, and pixel-redact any image content, so
+    erased content can't be recovered by copy-pasting or re-extracting
+    text from the saved PDF."""
+    if not points:
+        raise EditOpsError("Drag to erase something first.")
+    page = _get_page(doc, page_index)
+    half = brush_width / 2
+    for x, y in points:
+        page.add_redact_annot(fitz.Rect(x - half, y - half, x + half, y + half), fill=fill)
+    page.apply_redactions()
+
+
+def _int_color_to_hex(color_int: int) -> str:
+    r = (color_int >> 16) & 0xFF
+    g = (color_int >> 8) & 0xFF
+    b = color_int & 0xFF
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def get_text_spans(doc: fitz.Document, page_index: int) -> list[dict]:
+    """Every existing text span on the page, with its bounding box,
+    baseline origin, font size, and color -- the Edit tool's
+    click-to-edit-existing-text feature uses this to know what's
+    clickable and how to pre-fill a replacement that roughly matches
+    the original (best-effort: PyMuPDF can't reproduce the exact
+    original font, so this is a close visual match, not a perfect one)."""
+    page = _get_page(doc, page_index)
+    spans = []
+    for block in page.get_text("dict").get("blocks", []):
+        for line in block.get("lines", []):
+            for span in line.get("spans", []):
+                if not span["text"].strip():
+                    continue
+                spans.append({
+                    "text": span["text"],
+                    "bbox": list(span["bbox"]),
+                    "origin": list(span["origin"]),
+                    "font_size": span["size"],
+                    "color": _int_color_to_hex(span["color"]),
+                })
+    return spans
+
+
+def add_highlight(
+    doc: fitz.Document, page_index: int, x0: float, y0: float, x1: float, y1: float,
+    color: tuple[float, float, float] = (1, 1, 0),
+) -> None:
+    page = _get_page(doc, page_index)
+    annot = page.add_highlight_annot(quads=[fitz.Rect(x0, y0, x1, y1)])
+    annot.set_colors(stroke=color)
+    annot.update()
+
+
+def add_strikeout(
+    doc: fitz.Document, page_index: int, x0: float, y0: float, x1: float, y1: float,
+    color: tuple[float, float, float] = (1, 0, 0),
+) -> None:
+    page = _get_page(doc, page_index)
+    annot = page.add_strikeout_annot(quads=[fitz.Rect(x0, y0, x1, y1)])
+    annot.set_colors(stroke=color)
+    annot.update()
+
+
+def add_freehand_drawing(
+    doc: fitz.Document, page_index: int, strokes: list[list[tuple[float, float]]],
+    color: tuple[float, float, float] = (0, 0, 0), width: float = 2,
+) -> None:
+    """strokes is a list of pen strokes, each a list of (x, y) points --
+    matches a freehand drawing tool's natural output (one stroke per
+    continuous mouse-down-to-mouse-up drag)."""
+    if not strokes or not any(strokes):
+        raise EditOpsError("Draw something first.")
+    page = _get_page(doc, page_index)
+    annot = page.add_ink_annot(strokes)
+    annot.set_colors(stroke=color)
+    annot.set_border(width=width)
+    annot.update()
+
+
+FORM_FIELD_TYPES = {
+    "text": fitz.PDF_WIDGET_TYPE_TEXT,
+    "checkbox": fitz.PDF_WIDGET_TYPE_CHECKBOX,
+    "radio": fitz.PDF_WIDGET_TYPE_RADIOBUTTON,
+    "dropdown": fitz.PDF_WIDGET_TYPE_COMBOBOX,
+}
+
+
+def get_form_fields(doc: fitz.Document, page_index: int) -> list[dict]:
+    page = _get_page(doc, page_index)
+    fields = []
+    for widget in page.widgets() or []:
+        fields.append({
+            "name": widget.field_name,
+            "type": widget.field_type_string,
+            "value": widget.field_value,
+            "rect": list(widget.rect),
+            "choices": widget.choice_values or [],
+        })
+    return fields
+
+
+def fill_form_field(doc: fitz.Document, page_index: int, field_name: str, value) -> None:
+    page = _get_page(doc, page_index)
+    for widget in page.widgets() or []:
+        if widget.field_name == field_name:
+            widget.field_value = value
+            widget.update()
+            return
+    raise EditOpsError(f'No form field named "{field_name}" on this page.')
+
+
+def add_form_field(
+    doc: fitz.Document,
+    page_index: int,
+    field_type: str,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    field_name: str,
+    choices: list[str] | None = None,
+) -> None:
+    if field_type not in FORM_FIELD_TYPES:
+        raise EditOpsError(f'Unknown form field type "{field_type}".')
+    if not field_name.strip():
+        raise EditOpsError("Give the form field a name.")
+
+    page = _get_page(doc, page_index)
+    widget = fitz.Widget()
+    widget.field_name = field_name
+    widget.field_type = FORM_FIELD_TYPES[field_type]
+    widget.rect = fitz.Rect(x0, y0, x1, y1)
+
+    if field_type in ("checkbox", "radio"):
+        widget.field_value = False
+    elif field_type == "dropdown":
+        widget.choice_values = choices or ["Option 1", "Option 2"]
+        widget.field_value = widget.choice_values[0]
+    elif field_type == "text":
+        widget.field_value = ""
+
+    try:
+        page.add_widget(widget)
+    except Exception as e:
+        raise EditOpsError(f"Could not add this form field: {e}") from e
+
+
+def get_links(doc: fitz.Document, page_index: int) -> list[dict]:
+    page = _get_page(doc, page_index)
+    links = []
+    for link in page.get_links():
+        if link["kind"] == fitz.LINK_URI:
+            links.append({"kind": "url", "rect": list(link["from"]), "target": link.get("uri", "")})
+        elif link["kind"] == fitz.LINK_GOTO:
+            links.append({"kind": "goto", "rect": list(link["from"]), "target": link.get("page", 0)})
+    return links
+
+
+def add_link(
+    doc: fitz.Document, page_index: int, x0: float, y0: float, x1: float, y1: float,
+    kind: str, target,
+) -> None:
+    """kind is 'url' (target is a URL string) or 'goto' (target is a
+    0-indexed destination page number)."""
+    page = _get_page(doc, page_index)
+    rect = fitz.Rect(x0, y0, x1, y1)
+
+    if kind == "url":
+        if not str(target).strip():
+            raise EditOpsError("Enter a URL for the link.")
+        page.insert_link({"kind": fitz.LINK_URI, "from": rect, "uri": str(target).strip()})
+    elif kind == "goto":
+        try:
+            target_page = int(target)
+        except (TypeError, ValueError):
+            raise EditOpsError("Choose a valid page number to jump to.") from None
+        if target_page < 0 or target_page >= doc.page_count:
+            raise EditOpsError(f"Page {target_page + 1} doesn't exist in this document.")
+        page.insert_link({"kind": fitz.LINK_GOTO, "from": rect, "page": target_page, "to": fitz.Point(0, 0)})
+    else:
+        raise EditOpsError(f'Unknown link type "{kind}".')
+
+
+def delete_link_at(doc: fitz.Document, page_index: int, x0: float, y0: float, x1: float, y1: float) -> None:
+    """Deletes the link whose box exactly matches the given rect -- used
+    to remove/replace an existing link (get_links() supplies the exact
+    rect back to the caller, so this is a reliable round-trip match)."""
+    page = _get_page(doc, page_index)
+    target_rect = fitz.Rect(x0, y0, x1, y1)
+    for link in page.get_links():
+        if link["from"] == target_rect:
+            page.delete_link(link)
+            return
+    raise EditOpsError("Could not find that link to update.")
+
+
+def add_image(
+    doc: fitz.Document,
+    page_index: int,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    image_bytes: bytes,
+) -> None:
+    page = _get_page(doc, page_index)
+    try:
+        page.insert_image(fitz.Rect(x0, y0, x1, y1), stream=image_bytes)
+    except Exception as e:
+        raise EditOpsError(f"Could not place this image: {e}") from e
+
+
+def find_and_replace_all(doc: fitz.Document, search_term: str, replacement: str) -> int:
+    """Replaces every occurrence of search_term (case-insensitive) with
+    replacement across the whole document. Works span-by-span using the
+    same whiteout + reinsert technique as click-to-edit-text: a whole
+    matching span is redacted and rewritten with the replacement
+    applied, using that span's own font size/color (best-effort --
+    other text sharing the span keeps its position but not necessarily
+    pixel-identical kerning). Returns how many spans were changed."""
+    if not search_term.strip():
+        raise EditOpsError("Enter a word or phrase to search for.")
+
+    pattern = re.compile(re.escape(search_term), re.IGNORECASE)
+    changed = 0
+
+    for page_index in range(doc.page_count):
+        spans = get_text_spans(doc, page_index)
+        page = doc[page_index]
+        for span in spans:
+            if not pattern.search(span["text"]):
+                continue
+            new_text = pattern.sub(replacement, span["text"])
+            x0, y0, x1, y1 = span["bbox"]
+            page.add_redact_annot(fitz.Rect(x0, y0, x1, y1), fill=(1, 1, 1))
+            page.apply_redactions()
+            if new_text.strip():
+                color = span["color"].lstrip("#")
+                rgb = tuple(int(color[i : i + 2], 16) / 255 for i in (0, 2, 4))
+                page.insert_text(tuple(span["origin"]), new_text, fontsize=span["font_size"],
+                                  color=rgb, fontname=DEFAULT_FONT)
+            changed += 1
+
+    return changed

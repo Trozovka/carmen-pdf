@@ -1,0 +1,5 @@
+pikepdf==10.10.0
+PyMuPDF==1.28.0
+Pillow==13.0.0
+requests==2.34.2
+pywebview==6.2.1

@@ -31,7 +31,29 @@ Pro is one payment, no subscription. To buy, open Settings > Licence in the app 
 ---
 
 ## For developers
-The source code is private; this repository holds the installers only. Built with Python: pikepdf and PyMuPDF for the PDF work, pdf.js and Fabric.js for the page view, in a native window (pywebview, WebView2). Packed with PyInstaller and Inno Setup.
+The whole source code is in this repository. Python, with pikepdf and PyMuPDF for the PDF work, pdf.js and Fabric.js for the page view, in a native window (pywebview, WebView2). Packed with PyInstaller and Inno Setup (`installer.iss`, `.github/workflows/build.yml`).
+
+```
+python -m venv venv
+venv\Scripts\pip install -r requirements.txt
+venv\Scripts\python main.py
+venv\Scripts\python -m pytest tests
+```
+
+Parts by others keep their own licences: PyMuPDF (AGPL-3.0), pikepdf (MPL-2.0), pdf.js (Apache-2.0), Fabric.js (MIT), Pillow (MIT-CMU), requests (Apache-2.0), pywebview (BSD-3), IBM Plex Sans (SIL Open Font License). The WebView2 runtime is a Microsoft system part and is not in this repository.
+
+---
+
+## Licence
+GNU Affero General Public License, version 3 (AGPL-3.0). See [LICENSE](LICENSE) for the full text.
+
+```
+Copyright (c) 2026 John Winsome Munar
+```
+
+In plain words: you may read, build, change and share this code. If you pass on or publish a changed version, you must publish your source code under the same licence and keep the copyright notice above.
+
+**Name and icon.** The licence covers the code. The name "Simple PDF Editor" and the app icon are not part of it. A changed version must use its own name and its own icon.
 
 ---
 

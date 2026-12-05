@@ -1,0 +1,19 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local dev-only tools (static gh binary for testing on Linux/WSL)
+.devtools/
+
+# PyInstaller build output
+build/
+dist/
+*.spec
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

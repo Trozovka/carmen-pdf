@@ -1,0 +1,149 @@
+name: Build Windows installer
+
+on:
+  # Manual trigger only -- was on every push to main, which kept piling
+  # up build artifacts and pushed the account over its 0.5GB Actions
+  # storage cap. Run from the Actions tab (or `gh workflow run`) when a
+  # build is actually needed.
+  workflow_dispatch: {}
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write  # needed to publish/update the "latest-build" release
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Sanity-check dependencies import cleanly on Windows
+        # Catches a bad/incompatible wheel here, in plain CI logs, rather
+        # than only discovering it later as a silent failure inside the
+        # packaged .exe. shell: bash is deliberate -- PowerShell's default
+        # `run:` behavior does NOT fail the step just because a command
+        # inside it exits non-zero (no implicit `set -e`), so a broken
+        # import here would print an error but silently let the build
+        # continue anyway.
+        shell: bash
+        run: |
+          python -c "import pikepdf; print('pikepdf OK', pikepdf.__version__)"
+          python -c "import fitz; print('PyMuPDF OK', fitz.__doc__)"
+          python -c "import webview; print('pywebview OK')"
+          python -c "import clr_loader, pythonnet; print('pythonnet OK')"
+          python -c "import PIL; print('Pillow OK', PIL.__version__)"
+
+      - name: Build .exe with PyInstaller
+        shell: pwsh
+        run: |
+          # --onedir (not --onefile): a onefile build re-extracts the
+          # entire bundle to a fresh temp directory on EVERY launch,
+          # which alone made the app take a very long time to open.
+          #
+          # --collect-all pikepdf/pymupdf: each ships native shared
+          # libraries alongside the Python wheel that PyInstaller's default
+          # import analysis can miss.
+          #
+          # --collect-all pythonnet/clr_loader: pywebview's ONLY Windows
+          # GUI backend (webview/platforms/winforms.py) does `import clr`
+          # unconditionally at module load, before it even decides whether
+          # to render via WebView2 or old IE internally -- pythonnet is a
+          # hard dependency here, not an optional/swappable backend.
+          # PyInstaller ships a hook (hook-clr.py) that correctly bundles
+          # pythonnet's native Python.Runtime.dll, but it only fires if
+          # PyInstaller's static analysis notices pythonnet is actually
+          # used -- and `clr` is imported several layers deep inside a
+          # dynamic, try/except-wrapped, platform-conditional import chain
+          # (guilib.initialize() -> import_winforms() -> winforms.py ->
+          # import clr) that static analysis does not trace. Without an
+          # explicit --collect-all pythonnet, that hook never runs, the
+          # DLL never gets bundled, and the app crashes on launch with
+          # "Failed to resolve Python.Runtime.Loader.Initialize from
+          # .../pythonnet/runtime/Python.Runtime.dll".
+          pyinstaller --onedir --noconsole --name "SimplePdfEditor" `
+            --icon assets\app.ico `
+            --version-file version_info.txt `
+            --collect-all pikepdf `
+            --collect-all pymupdf `
+            --collect-all fitz `
+            --collect-all pythonnet `
+            --collect-all clr_loader `
+            --add-data "web;web" `
+            main.py
+
+      - name: Smoke-test the built app actually launches
+        # A successful PyInstaller build only proves the code compiled --
+        # it does NOT prove the app can actually start (this exact crash
+        # slipped through the previous "green" CI run because nothing
+        # launched the packaged app). Actually start it and confirm the
+        # process is still alive a few seconds later; a crash exits
+        # almost immediately and prints a traceback to stderr, which this
+        # captures either way.
+        shell: pwsh
+        run: |
+          $exePath = "dist/SimplePdfEditor/SimplePdfEditor.exe"
+          $proc = Start-Process -FilePath $exePath -PassThru `
+            -RedirectStandardOutput "smoke_stdout.log" -RedirectStandardError "smoke_stderr.log"
+          Start-Sleep -Seconds 10
+
+          if ($proc.HasExited) {
+            Write-Host "SMOKE TEST FAILED: the app exited on its own within 10 seconds (exit code $($proc.ExitCode)) -- treating this as a crash."
+            Write-Host "--- stdout ---"
+            Get-Content "smoke_stdout.log" -ErrorAction SilentlyContinue
+            Write-Host "--- stderr ---"
+            Get-Content "smoke_stderr.log" -ErrorAction SilentlyContinue
+            exit 1
+          }
+
+          Write-Host "SMOKE TEST PASSED: the app is still running 10 seconds after launch."
+          Stop-Process -Id $proc.Id -Force
+
+      - name: Download Microsoft Edge WebView2 Runtime bootstrapper
+        # installer.iss bundles this and silently installs the WebView2
+        # Runtime if missing -- without it, pywebview's WebView2 backend
+        # fails to initialize completely silently on any machine that
+        # doesn't already have it, leaving the app's window permanently
+        # blank ("Not Responding") with no error at all. This is
+        # Microsoft's own stable, documented redirect link for the small
+        # (~2MB) Evergreen bootstrapper, meant to be bundled by
+        # third-party installers exactly like this.
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile "MicrosoftEdgeWebView2Setup.exe"
+          if (-not (Test-Path "MicrosoftEdgeWebView2Setup.exe") -or (Get-Item "MicrosoftEdgeWebView2Setup.exe").Length -lt 1000000) {
+            Write-Host "SETUP FAILED: WebView2 bootstrapper download looks wrong (missing or too small)."
+            exit 1
+          }
+
+      - name: Build installer with Inno Setup
+        # windows-latest ships Inno Setup pre-installed, but falls back to
+        # its default install path in case `iscc` isn't already on PATH.
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if ($iscc) {
+            iscc installer.iss
+          } else {
+            & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+          }
+
+      - name: Publish/update "latest-build" release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: Latest build
+          body: |
+            Automatically built from the latest push to `main`.
+            Download and run `SimplePdfEditorSetup.exe` to install.
+          make_latest: true
+          files: installer_output/SimplePdfEditorSetup.exe
