@@ -26,7 +26,7 @@ Open [Releases](https://github.com/Trozovka/simple-pdf-editor-releases/releases/
 ## Free and Pro
 Free for good: Merge, Split / Extract, Reorder, Delete Pages, Rotate and Compress. The page editor (Edit) is the Pro part. Every new install has all of Pro for 30 days.
 
-Pro is one payment, no subscription: [Simple PDF Editor on Gumroad](https://trozovka.gumroad.com/l/simple-pdf-editor). After buying, open Settings > Licence and paste the licence key from the Gumroad email. The key is checked once over the internet; after that Pro works offline.
+Pro is one payment, no subscription. To buy, open Settings > Licence in the app and press the buy button. After buying, paste the licence key there. Questions: hello@captainmunar.com.
 
 ---
 
