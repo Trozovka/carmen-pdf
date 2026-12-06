@@ -1,30 +1,41 @@
-import { loadCurrentDocument, getLoadedDocument } from './pdf-view.js';
+import { forgetDocument, loadCurrentDocument, getLoadedDocument } from './pdf-view.js';
 import { fileToBase64 } from './tool-helpers.js';
-import { setupSettings, proAllowed } from './settings.js';
+import { applyTheme, setupSettings, proAllowed } from './settings.js';
+import { closeModal, modalIsOpen, passwordDialog } from './modal.js';
+import { TOOLS, nextStepText, plural, toolIsAvailable } from './util.js';
 
-const TOOLS = ['merge', 'split', 'reorder', 'delete', 'rotate', 'compress', 'edit'];
+const APP_NAME = 'Kantan PDF';
 
-// Loads a tool's JS only when actually needed, not all 8 up front --
-// each is small on its own, but fetching+parsing all of them
-// concurrently at startup (most of which the user may never even
-// click into this session) was real, avoidable work sitting in the
-// critical path before the app became usable.
+// Loads a tool's JS only when actually needed, not all of them up front.
 const TOOL_LOADERS = {
+  home: () => import('./tools/home.js'),
   merge: () => import('./tools/merge.js'),
+  images: () => import('./tools/images.js'),
   split: () => import('./tools/split.js'),
   reorder: () => import('./tools/reorder.js'),
   delete: () => import('./tools/delete.js'),
   rotate: () => import('./tools/rotate.js'),
   compress: () => import('./tools/compress.js'),
   edit: () => import('./tools/edit.js'),
+  redact: () => import('./tools/edit.js'),
+  export: () => import('./tools/export.js'),
+  details: () => import('./tools/details.js'),
+  addpw: () => import('./tools/password.js'),
+  removepw: () => import('./tools/password.js'),
 };
+
+// Redact is the page editor opened straight on its Redact box, so the
+// two share one panel and one set of unsaved changes.
+const PANEL_OF = { redact: 'edit' };
+const panelOf = (name) => PANEL_OF[name] || name;
 
 // Each tool module registers itself here on first load. A module may
 // provide:
-//   activate(panelEl)         -- called when the user switches to this tool
-//   onDocumentChanged(panelEl) -- called whenever the current document
-//                                 loads or changes (new file, or a batch
-//                                 tool/edit produced a new version)
+//   activate(panelEl, toolName) -- called when the user switches to this tool
+//   onDocumentChanged(panelEl)  -- called when the current document changed
+//                                  while this tool is the one on screen
+//   handleDrop(files) / acceptsFile(file) -- the tool takes dropped files itself
+//   hasUnsavedChanges()
 const toolModules = {};
 
 export function registerTool(name, module) {
@@ -38,7 +49,11 @@ async function ensureToolLoaded(name) {
   return toolModules[name];
 }
 
-let activeTool = 'edit';
+let activeTool = 'home';
+let documentLoaded = false;
+// Goes up each time the open document changes. The page editor uses it
+// to know whether what it has on screen is still the current document.
+window.docVersion = 0;
 
 function showToast(message, isError = false) {
   const toast = document.getElementById('toast');
@@ -46,56 +61,134 @@ function showToast(message, isError = false) {
   toast.classList.remove('hidden', 'error');
   if (isError) toast.classList.add('error');
   clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => toast.classList.add('hidden'), 4000);
+  showToast._timer = setTimeout(() => toast.classList.add('hidden'), 5000);
 }
 window.showToast = showToast;
 
-// Leaving Edit mode (or opening/dropping a different file, see below)
-// with pending, un-Saved changes would silently lose that work -- ask
-// first. Only Edit mode tracks "pending" state; the batch tools have
-// none, since each of their actions is already committed once it runs.
+// --- the line under the top bar: what to do next, or the last result ------
+
+let lastResult = null;
+
+function renderNextLine() {
+  const line = document.getElementById('next-line');
+  const text = document.getElementById('next-text');
+  const openFile = document.getElementById('result-open-file');
+  const openFolder = document.getElementById('result-open-folder');
+  line.classList.toggle('result', Boolean(lastResult));
+  if (lastResult) {
+    text.textContent = lastResult.message;
+    openFile.classList.toggle('hidden', !lastResult.output_path);
+    openFolder.classList.toggle('hidden', !lastResult.output_dir);
+  } else {
+    text.textContent = nextStepText(activeTool, documentLoaded);
+    openFile.classList.add('hidden');
+    openFolder.classList.add('hidden');
+  }
+}
+
+function showResult(result) {
+  lastResult = result;
+  renderNextLine();
+}
+
+function clearResult() {
+  lastResult = null;
+  renderNextLine();
+}
+window.showResult = showResult;
+window.clearResult = clearResult;
+
+async function openResult(what) {
+  if (!lastResult) return;
+  const target = what === 'file' ? lastResult.output_path : (lastResult.output_path || lastResult.output_dir);
+  const r = await window.pywebview.api.open_result(target, what);
+  if (!r.ok) showToast(r.error, true);
+}
+
+// --- tools ---------------------------------------------------------------------
+
+function refreshToolButtons() {
+  document.querySelectorAll('.tool-btn').forEach((btn) => {
+    const available = toolIsAvailable(btn.dataset.tool, documentLoaded);
+    btn.disabled = !available;
+    btn.title = available ? '' : 'Open a PDF first';
+    btn.classList.toggle('active', btn.dataset.tool === activeTool);
+  });
+  document.getElementById('tool-nav').classList.toggle('no-document', !documentLoaded);
+}
+
+// Leaving the page editor (or opening a different file) with drawn
+// objects that are not saved would lose that work -- ask first.
 function confirmDiscardUnsavedEdits() {
   const editModule = toolModules.edit;
   if (editModule && editModule.hasUnsavedChanges && editModule.hasUnsavedChanges()) {
-    return window.confirm('You have unsaved changes in Edit mode that will be lost. Continue?');
+    return window.confirm('You have changes in the page editor that are not saved. They will be lost. Continue?');
   }
   return true;
 }
 
-async function switchTool(name) {
-  if (activeTool === 'edit' && name !== 'edit' && !confirmDiscardUnsavedEdits()) {
-    return;
-  }
-  activeTool = name;
-  document.querySelectorAll('.tool-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.tool === name);
-  });
-  document.querySelectorAll('.tool-panel').forEach((panel) => {
-    panel.classList.toggle('active', panel.id === `panel-${name}`);
-  });
-  const panelEl = document.getElementById(`panel-${name}`);
-  const module = await ensureToolLoaded(name);
-  if (module && module.activate) {
-    module.activate(panelEl);
+// The user agreed to lose what is not saved (or there was nothing).
+// Form fields, links and find and replace are already in the backend's
+// working document, so the backend has to go back too.
+async function discardEditorChanges() {
+  const editModule = toolModules.edit;
+  if (!editModule || !editModule.discard) return;
+  const hadChanges = editModule.hasUnsavedChanges();
+  editModule.discard();
+  if (!hadChanges) return;
+  try {
+    await window.pywebview.api.discard_unsaved_changes();
+    window.docVersion += 1;
+    await loadCurrentDocument();
+  } catch {
+    // the next tool still works on what the backend holds
   }
 }
+
+async function switchTool(name) {
+  if (!toolIsAvailable(name, documentLoaded)) name = 'home';
+  const leavingEditor = panelOf(activeTool) === 'edit' && panelOf(name) !== 'edit';
+  if (leavingEditor && !confirmDiscardUnsavedEdits()) return;
+  if (leavingEditor) await discardEditorChanges();
+
+  activeTool = name;
+  lastResult = null;
+  refreshToolButtons();
+  renderNextLine();
+  const panelId = `panel-${panelOf(name)}`;
+  document.querySelectorAll('.tool-panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.id === panelId);
+  });
+  const module = await ensureToolLoaded(name);
+  if (module && module.activate) {
+    await module.activate(document.getElementById(panelId), name);
+  }
+}
+window.switchTool = switchTool;
 
 async function refreshCurrentFileIndicator() {
   const info = await window.pywebview.api.get_document_info();
   const label = document.getElementById('current-file-name');
+  documentLoaded = Boolean(info.loaded);
   if (info.loaded) {
-    label.textContent = `${info.name} (${info.page_count} page${info.page_count === 1 ? '' : 's'})`;
+    label.textContent = `${info.name} (${plural(info.page_count, 'page')})${info.has_password ? ', password' : ''}`;
+    label.title = info.name;
   } else {
     label.textContent = 'No file open';
+    label.title = '';
   }
+  document.getElementById('close-file-btn').classList.toggle('hidden', !info.loaded);
+  refreshToolButtons();
   return info;
 }
 
 // Called after ANY action that changes what the current document is:
-// opening a file, dropping a file, or a batch tool / edit producing a
-// new version. Refreshes the pdf.js view and lets every tool panel
-// know so whichever one is visible (or will be next) can redraw.
+// opening a file, dropping a file, or a tool producing a new version.
+// Loads the new bytes for the page pictures and lets the tool that is
+// on screen redraw. Tools that are not on screen draw again when the
+// user goes to them, so one change never redraws every panel.
 export async function notifyDocumentChanged() {
+  window.docVersion += 1;
   const info = await refreshCurrentFileIndicator();
   if (info.loaded) {
     try {
@@ -104,41 +197,58 @@ export async function notifyDocumentChanged() {
       showToast(err.message, true);
       return;
     }
+  } else {
+    forgetDocument();
   }
-  // Awaited so that by the time notifyDocumentChanged() itself resolves,
-  // every panel (including whichever one triggered this, mid-way through
-  // its own run/save handler) has FULLY finished rebuilding -- callers
-  // that touch their panel's DOM right after awaiting this would
-  // otherwise race their own panel's async re-render.
-  await Promise.all(
-    TOOLS.map((name) => {
-      const module = toolModules[name];
-      if (module && module.onDocumentChanged) {
-        return module.onDocumentChanged(document.getElementById(`panel-${name}`));
-      }
-      return null;
-    }),
-  );
+  if (!toolIsAvailable(activeTool, documentLoaded)) {
+    await switchTool('home');
+    return;
+  }
+  renderNextLine();
+  const module = toolModules[activeTool];
+  if (module && module.onDocumentChanged) {
+    await module.onDocumentChanged(document.getElementById(`panel-${panelOf(activeTool)}`), activeTool);
+  }
+}
+
+// After browse or drop: a protected file asks for its password first.
+async function finishOpening(result) {
+  if (result.cancelled) return;
+  if (result.busy) {
+    showToast(result.error, true);
+    return;
+  }
+  if (result.needs_password) {
+    const opened = await passwordDialog(result.name, (text) => window.pywebview.api.open_with_password(text));
+    if (!opened) {
+      await window.pywebview.api.cancel_password_open();
+      return;
+    }
+  } else if (!result.ok) {
+    showToast(result.error || 'Could not open that file.', true);
+    return;
+  }
+  if (toolModules.edit && toolModules.edit.discard) toolModules.edit.discard();
+  lastResult = null;
+  await notifyDocumentChanged();
 }
 
 async function loadDroppedFile(file) {
   if (!confirmDiscardUnsavedEdits()) return;
   const base64 = await fileToBase64(file);
-  const result = await window.pywebview.api.load_pdf_bytes(file.name, base64);
-  if (!result.ok) {
-    showToast(result.error || 'Could not open that file.', true);
-    return;
-  }
-  await notifyDocumentChanged();
+  await finishOpening(await window.pywebview.api.load_pdf_bytes(file.name, base64));
 }
 
 function setupGlobalDragAndDrop() {
   const overlay = document.getElementById('drop-overlay');
+  const message = overlay.querySelector('.drop-overlay-message');
   let dragCounter = 0;
 
   window.addEventListener('dragenter', (e) => {
     e.preventDefault();
     dragCounter += 1;
+    const module = toolModules[activeTool];
+    message.textContent = module && module.dropHint ? module.dropHint : 'Drop a PDF to open it';
     overlay.classList.add('active');
   });
   window.addEventListener('dragover', (e) => e.preventDefault());
@@ -154,53 +264,56 @@ function setupGlobalDragAndDrop() {
     e.preventDefault();
     dragCounter = 0;
     overlay.classList.remove('active');
-    const files = Array.from(e.dataTransfer.files || []).filter((f) =>
-      f.name.toLowerCase().endsWith('.pdf'),
-    );
-    if (files.length === 0) {
+    if (modalIsOpen()) return;
+    const dropped = Array.from(e.dataTransfer.files || []);
+
+    // A tool can take drops for itself (Merge and Images to PDF need
+    // several files, not "open this as the current document").
+    const activeModule = toolModules[activeTool];
+    if (activeModule && activeModule.handleDrop) {
+      const own = dropped.filter((f) => activeModule.acceptsFile(f));
+      if (own.length) {
+        await activeModule.handleDrop(own);
+        return;
+      }
+    }
+
+    const pdfs = dropped.filter((f) => f.name.toLowerCase().endsWith('.pdf'));
+    if (pdfs.length === 0) {
       showToast('Drop a PDF file.', true);
       return;
     }
-
-    // A tool can claim drops for itself (Merge needs several files at
-    // once, not "open this as the current document") by exporting
-    // handleDrop() -- otherwise dropping anywhere loads a single file
-    // as the current document, regardless of which tool is showing.
-    const activeModule = toolModules[activeTool];
-    if (activeModule && activeModule.handleDrop) {
-      await activeModule.handleDrop(files);
-      return;
-    }
-
-    await loadDroppedFile(files[0]);
+    await loadDroppedFile(pdfs[0]);
   });
 }
 
 async function openFileViaBrowse() {
   if (!confirmDiscardUnsavedEdits()) return;
-  const result = await window.pywebview.api.browse_pdf();
-  if (result.cancelled) return;
-  if (!result.ok) {
-    showToast(result.error || 'Could not open that file.', true);
+  await finishOpening(await window.pywebview.api.browse_pdf());
+}
+window.openFileViaBrowse = openFileViaBrowse;
+
+async function closeFile() {
+  if (!confirmDiscardUnsavedEdits()) return;
+  if (toolModules.edit && toolModules.edit.discard) toolModules.edit.discard();
+  const r = await window.pywebview.api.close_document();
+  if (!r.ok) {
+    showToast(r.error, true);
     return;
   }
+  lastResult = null;
   await notifyDocumentChanged();
 }
-// Drag-and-drop is the primary way to open a file (see the empty-state
-// drop zone in tool-helpers.js); this stays reachable as a fallback
-// "or click to browse" link there, but there's no standalone toolbar
-// button for it anymore.
-window.openFileViaBrowse = openFileViaBrowse;
 
 function setupToolbar() {
   document.querySelectorAll('.tool-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      switchTool(btn.dataset.tool);
-    });
+    btn.addEventListener('click', () => switchTool(btn.dataset.tool));
   });
+  document.getElementById('open-file-btn').addEventListener('click', openFileViaBrowse);
+  document.getElementById('close-file-btn').addEventListener('click', closeFile);
+  document.getElementById('result-open-file').addEventListener('click', () => openResult('file'));
+  document.getElementById('result-open-folder').addEventListener('click', () => openResult('folder'));
 }
-
-const APP_NAME = 'Simple PDF Editor';
 
 // Runs both at startup (once, silently unless an update is found) and from
 // Settings > Check for updates (always reports back, even if
@@ -215,7 +328,7 @@ async function checkForUpdates(silentIfNoUpdate) {
 
   if (result.status === 'update_available') {
     const openPage = window.confirm(
-      `New Update Available\n\nA new version of ${APP_NAME} is available: v${result.latest_version}.\n\nOpen the download page?`,
+      `A new version of ${APP_NAME} is ready: ${result.latest_version}.\n\nOpen the download page?`,
     );
     if (openPage && result.url) {
       await window.pywebview.api.open_external_url(result.url);
@@ -235,24 +348,25 @@ function removeStartupOverlay() {
 async function init() {
   // A hard fallback: if something in the setup below throws or hangs,
   // the overlay must not stay up forever and lock the user out of a
-  // working app entirely -- that would be worse than the bug it's
-  // fixing. Whatever happens, give up waiting after 20s.
+  // working app entirely. Whatever happens, give up waiting after 20s.
   const fallbackTimer = setTimeout(() => {
     console.error('App startup did not finish within 20s -- removing the startup overlay anyway.');
     removeStartupOverlay();
   }, 20000);
 
   try {
+    try {
+      applyTheme((await window.pywebview.api.get_preferences()).theme);
+    } catch {
+      // the Day look stays
+    }
     setupToolbar();
     await setupSettings(checkForUpdates);
-    // Free version: open on a free tool, not on the Pro editor.
-    if (!proAllowed()) activeTool = 'compress';
     setupGlobalDragAndDrop();
     await refreshCurrentFileIndicator();
     // Only the tool actually shown first needs to be loaded before the
-    // app is usable -- the rest load on demand the first time each is
-    // clicked (see ensureToolLoaded()).
-    await switchTool(activeTool);
+    // app is usable -- the rest load the first time each is clicked.
+    await switchTool('home');
   } finally {
     // Only now is it actually safe to click on anything -- see the
     // comment on #startup-overlay in index.html for why this exists.
@@ -265,15 +379,19 @@ async function init() {
   checkForUpdates(true);
 }
 
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeModal();
+});
+
 if (window.pywebview) {
   init();
 } else {
   window.addEventListener('pywebviewready', init);
 }
 
-export { showToast, getLoadedDocument };
+export { showToast, getLoadedDocument, proAllowed, TOOLS };
 
-// Exposed for the app's own use in edge cases (e.g. a tool module
-// triggering a refresh after an async operation) and for automated
-// testing via evaluate_js, where ES module exports aren't reachable.
+// Exposed for the app's own use (a tool module asking for a refresh
+// after a job) and for automated testing via evaluate_js, where ES
+// module exports aren't reachable.
 window.notifyDocumentChanged = notifyDocumentChanged;

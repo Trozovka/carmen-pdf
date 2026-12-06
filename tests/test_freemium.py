@@ -83,7 +83,8 @@ def test_every_edit_method_is_guarded(monkeypatch):
     assert len(names) >= 14
     for n in names:
         body = inspect.getsource(getattr(Api, n))
-        assert "_require_pro()" in body, n
+        assert "_require_pro()" in body or "_edit_gate()" in body, n
+    assert "_require_pro()" in inspect.getsource(Api._edit_gate)
 
 
 def test_free_version_keeps_the_everyday_tools(monkeypatch, make_pdf):
@@ -118,7 +119,7 @@ def test_suggestion_opens_a_mail_to_the_public_address(monkeypatch):
     api = Api()
     assert api.open_suggestion_mail("  ")["ok"] is False and not opened
     assert api.open_suggestion_mail("Please add page numbers & stamps")["ok"]
-    assert opened[0].startswith("mailto:hello@captainmunar.com?subject=Simple%20PDF%20Editor%20suggestion")
+    assert opened[0].startswith("mailto:hello@captainmunar.com?subject=Kantan%20PDF%20suggestion")
     assert "page%20numbers%20%26%20stamps" in opened[0]
 
 

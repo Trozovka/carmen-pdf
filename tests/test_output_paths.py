@@ -14,7 +14,7 @@ def test_get_output_dir_creates_folder_under_documents(monkeypatch, tmp_path):
 
     out_dir = output_paths.get_output_dir()
 
-    assert out_dir == fake_home / "Documents" / "Simple PDF Editor Output"
+    assert out_dir == fake_home / "Documents" / "Kantan PDF Output"
     assert out_dir.is_dir()
 
 

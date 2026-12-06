@@ -1,25 +1,33 @@
-import { emptyStateHtml, fileToBase64, isDocumentLoaded, setStatus } from '../tool-helpers.js';
+import { emptyStateHtml, fileToBase64, finishJob, isDocumentLoaded, runJob, setStatus } from '../tool-helpers.js';
 import { getLicenceStatus, onLicenceChanged, proAllowed, showLicence } from '../settings.js';
+import { confirmDialog } from '../modal.js';
+import { collectOps, createRenderQueue, plural } from '../util.js';
 
 let panelRef = null;
-let activeMode = 'select'; // 'select' | 'text' | 'rectangle' | 'ellipse' | 'image' | 'eraser' | 'edit-text' | 'form-field' | 'link'
-let pageEntries = []; // { pageIndex, fabricCanvas, scale, spans, fieldsOverlay, linksOverlay }
+let activeMode = 'select'; // 'select' | 'text' | 'rectangle' | 'ellipse' | 'image' | 'redact' | 'eraser' | 'edit-text' | 'form-field' | 'link'
+// Only the pages the user has scrolled to are in this list (see
+// buildPages): { pageIndex, fabricCanvas, scale, spans, fieldsOverlay, linksOverlay }
+let pageEntries = [];
 let dirty = false;
 let editingLink = null; // { pageIndex, rect } while updating an existing link via the property panel
+let entryTool = 'edit'; // 'edit' or 'redact': which item of the tool list opened this panel
+let builtVersion = -1; // window.docVersion the pages on screen were built for
+let pageObserver = null;
 
 function template() {
   return `
-    <div class="panel-heading">Edit</div>
-    <div class="panel-hint">Add text, shapes, images, or erase sensitive info. Click Save when you're done.</div>
+    <div class="panel-heading" id="edit-heading">Edit</div>
+    <div class="panel-hint" id="edit-hint"></div>
     <div class="edit-toolbar">
-      <div class="edit-tool-group">
+      <div class="edit-tool-group edit-tool-buttons">
         <button class="edit-tool-btn active" data-mode="select" title="Select and move">Select</button>
         <button class="edit-tool-btn" data-mode="text" title="Add text">Text</button>
         <button class="edit-tool-btn" data-mode="edit-text" title="Click existing text to edit it">Edit Text</button>
         <button class="edit-tool-btn" data-mode="rectangle" title="Add rectangle">Rectangle</button>
         <button class="edit-tool-btn" data-mode="ellipse" title="Add ellipse">Ellipse</button>
         <button class="edit-tool-btn" data-mode="image" title="Add image">Image</button>
-        <button class="edit-tool-btn" data-mode="eraser" title="Drag to permanently erase sensitive info">Eraser</button>
+        <button class="edit-tool-btn" data-mode="redact" title="Draw a box. Save removes the text under it.">Redact</button>
+        <button class="edit-tool-btn" data-mode="eraser" title="Drag over the page. Save removes the text under the stroke.">Eraser</button>
         <button class="edit-tool-btn" data-mode="highlight" title="Highlight an area">Highlight</button>
         <button class="edit-tool-btn" data-mode="strikeout" title="Strike through an area">Strikethrough</button>
         <button class="edit-tool-btn" data-mode="freehand" title="Freehand draw">Draw</button>
@@ -36,7 +44,7 @@ function template() {
           </select>
         </label>
         <label>Size <input type="number" id="edit-font-size" value="16" min="6" max="96" style="width:56px"></label>
-        <label>Color <input type="color" id="edit-text-color" value="#000000"></label>
+        <label>Colour <input type="color" id="edit-text-color" value="#000000"></label>
         <label><input type="checkbox" id="edit-font-bold"> Bold</label>
         <label><input type="checkbox" id="edit-font-italic"> Italic</label>
       </div>
@@ -47,14 +55,18 @@ function template() {
       </div>
       <div class="edit-tool-group hidden" id="edit-eraser-props">
         <label>Brush size <input type="number" id="edit-eraser-size" value="16" min="4" max="80" style="width:56px"></label>
-        <label>Cover color <input type="color" id="edit-eraser-color" value="#ffffff"></label>
-        <span class="panel-hint" style="margin:0">Permanently removes the underlying content, not just a visual cover.</span>
+        <label>Cover colour <input type="color" id="edit-eraser-color" value="#ffffff"></label>
+        <span class="panel-hint" style="margin:0">Save removes the text under the stroke.</span>
+      </div>
+      <div class="edit-tool-group hidden" id="edit-redact-props">
+        <label>Box colour <input type="color" id="edit-redact-color" value="#000000"></label>
+        <span class="panel-hint redact-inline-hint" style="margin:0">Draw a box over the text. Save removes the text under the box.</span>
       </div>
       <div class="edit-tool-group hidden" id="edit-highlight-props">
-        <label>Color <input type="color" id="edit-highlight-color" value="#eab308"></label>
+        <label>Colour <input type="color" id="edit-highlight-color" value="#eab308"></label>
       </div>
       <div class="edit-tool-group hidden" id="edit-strikeout-props">
-        <label>Color <input type="color" id="edit-strikeout-color" value="#dc2626"></label>
+        <label>Colour <input type="color" id="edit-strikeout-color" value="#dc2626"></label>
       </div>
       <div class="edit-tool-group hidden" id="edit-form-field-props">
         <label>Type
@@ -82,7 +94,7 @@ function template() {
         <label id="edit-link-page-label" class="hidden">Page <input type="number" id="edit-link-page" min="1" value="1" style="width:56px"></label>
         <button id="edit-link-update-btn" class="hidden">Update Link</button>
         <button id="edit-link-delete-btn" class="hidden">Delete Link</button>
-        <span class="panel-hint" style="margin:0" id="edit-link-hint">Drag on the page to place a new link, or click an existing one to edit it.</span>
+        <span class="panel-hint" style="margin:0" id="edit-link-hint">Drag on the page to place a new link, or click a link to change it.</span>
       </div>
       <div class="edit-tool-group">
         <button id="edit-save-btn" class="primary-btn">Save</button>
@@ -102,22 +114,98 @@ function template() {
   `;
 }
 
+// What is on the screen must be what is saved. Two things in the
+// drawing library work against that, and both are switched off here:
+// 1. Fabric 7 places an object by its CENTRE unless told otherwise,
+//    while every position this file reads or sets (and sends to the
+//    backend) is the top-left corner. Up to 1.1.0 this was not set, so
+//    a box was saved half its own size away from where it was shown.
+// 2. An object can be turned or flipped with the mouse, but the PDF
+//    side only knows upright boxes. Turning is locked (see lockObject).
+let fabricPrepared = false;
+
+function prepareFabric() {
+  if (fabricPrepared) return;
+  fabric.FabricObject.ownDefaults.originX = 'left';
+  fabric.FabricObject.ownDefaults.originY = 'top';
+  fabricPrepared = true;
+}
+
+function lockObject(obj) {
+  obj.set({ lockRotation: true, lockScalingFlip: true, lockSkewingX: true, lockSkewingY: true });
+  obj.setControlsVisibility({ mtr: false });
+  // A pen or eraser stroke is saved from its recorded points, so it
+  // must stay where it was drawn. It can still be selected and deleted.
+  if (obj.type === 'polyline') {
+    obj.set({ lockMovementX: true, lockMovementY: true, lockScalingX: true, lockScalingY: true, hasControls: false });
+  }
+}
+
+const HEADINGS = {
+  edit: ['Edit', 'Add text, shapes and pictures, highlight, fill forms. Nothing is in the file until you press Save.'],
+  redact: ['Redact', 'Draw a box over what must go. Save removes the text under the box. Open the result and check it before you send it.'],
+};
+
+function disposePages() {
+  if (pageObserver) pageObserver.disconnect();
+  pageObserver = null;
+  pageEntries.forEach(({ fabricCanvas }) => {
+    try {
+      fabricCanvas.dispose();
+    } catch {
+      // already gone
+    }
+  });
+  pageEntries = [];
+}
+
+// Throws away what is drawn and not saved (the user has agreed, or the
+// document was saved or replaced).
+function discard() {
+  disposePages();
+  dirty = false;
+  builtVersion = -1;
+}
+
+function applyEntryTool() {
+  const [heading, hint] = HEADINGS[entryTool] || HEADINGS.edit;
+  panelRef.querySelector('#edit-heading').textContent = heading;
+  panelRef.querySelector('#edit-hint').textContent = hint;
+  panelRef.classList.toggle('redact-only', entryTool === 'redact');
+  setMode(entryTool === 'redact' ? 'redact' : 'select');
+}
+
+// Called when the user picks Edit or Redact in the tool list. Going
+// between the two keeps what is drawn; only a changed document builds
+// the pages again.
+async function activate(panelEl, toolName) {
+  entryTool = toolName === 'redact' ? 'redact' : 'edit';
+  const stillValid = panelRef === panelEl && builtVersion === window.docVersion
+    && panelEl.querySelector('#edit-pages') && proAllowed();
+  if (stillValid) {
+    applyEntryTool();
+    return;
+  }
+  await render(panelEl);
+}
+
 async function render(panelEl) {
   panelRef = panelEl;
-  pageEntries = [];
+  disposePages();
   dirty = false;
+  builtVersion = -1;
+  panelEl.classList.remove('redact-only');
 
   if (!proAllowed()) {
     const st = getLicenceStatus();
     panelEl.innerHTML = `
       <div class="pro-panel">
         <h2>The page editor is part of Pro</h2>
-        <p>The ${st.trial_days}-day free trial on this computer has ended. All the other tools stay free:
-           Merge, Split / Extract, Reorder, Delete Pages, Rotate and Compress.</p>
+        <p>The ${st.trial_days}-day free trial on this computer has ended. All the other tools stay free.</p>
         <p>Pro lets you change the page itself:</p>
         <ul>
           <li>Type text, draw shapes, place pictures and signatures</li>
-          <li>Highlight, strike out, black out</li>
+          <li>Highlight, strike out, redact</li>
           <li>Fill and add form fields, add links</li>
           <li>Find and replace words</li>
         </ul>
@@ -136,70 +224,104 @@ async function render(panelEl) {
   }
 
   if (!(await isDocumentLoaded())) {
-    panelEl.innerHTML = emptyStateHtml('No PDF loaded yet for Edit.');
+    panelEl.innerHTML = emptyStateHtml();
     return;
   }
 
+  prepareFabric();
   panelEl.innerHTML = template();
-  await buildPages();
+  const version = window.docVersion;
   setupToolbar();
+  await buildPages();
+  builtVersion = version;
+  applyEntryTool();
 }
 
+// Lays out an empty box for every page (one backend call for all the
+// sizes), then sets a page up -- its picture, its drawing layer, its
+// form fields and links -- only when it comes into view. A long
+// document opens at once and a page nobody scrolls to costs nothing.
 async function buildPages() {
-  const { getPageCount, renderPageToCanvas } = await import('../pdf-view.js');
-  const pageCount = await getPageCount();
+  const { renderPageToCanvas, watchNearView } = await import('../pdf-view.js');
   const container = panelRef.querySelector('#edit-pages');
-  const targetWidth = Math.min(760, container.clientWidth || 760);
+  const targetWidth = Math.max(320, Math.min(760, (container.clientWidth || 760) - 4));
 
-  for (let i = 0; i < pageCount; i++) {
-    const sizeResult = await window.pywebview.api.get_page_size(i);
-    if (!sizeResult.ok) continue;
+  const sizes = await window.pywebview.api.get_page_sizes();
+  if (!sizes.ok) {
+    setStatus(panelRef.querySelector('#edit-status'), sizes.error, true);
+    return;
+  }
 
+  const wraps = sizes.sizes.map(([widthPt, heightPt], i) => {
     const wrap = document.createElement('div');
     wrap.className = 'edit-page';
-
-    const renderCanvas = document.createElement('canvas');
-    renderCanvas.className = 'edit-page-render';
-    wrap.appendChild(renderCanvas);
-
-    const fabricCanvasEl = document.createElement('canvas');
-    fabricCanvasEl.className = 'edit-page-fabric';
-    wrap.appendChild(fabricCanvasEl);
-
-    const fieldsOverlay = document.createElement('div');
-    fieldsOverlay.className = 'edit-page-fields';
-    wrap.appendChild(fieldsOverlay);
-
-    const linksOverlay = document.createElement('div');
-    linksOverlay.className = 'edit-page-links';
-    wrap.appendChild(linksOverlay);
-
+    wrap.dataset.pageIndex = String(i);
+    wrap.dataset.widthPt = String(widthPt);
+    wrap.style.width = `${targetWidth}px`;
+    wrap.style.height = `${targetWidth * (heightPt / widthPt)}px`;
+    const label = document.createElement('div');
+    label.className = 'edit-page-number';
+    label.textContent = `Page ${i + 1}`;
+    wrap.appendChild(label);
     container.appendChild(wrap);
+    return wrap;
+  });
 
-    const { cssWidth, cssHeight } = await renderPageToCanvas(i + 1, renderCanvas, targetWidth);
-    wrap.style.width = `${cssWidth}px`;
-    wrap.style.height = `${cssHeight}px`;
+  const myPanel = panelRef;
+  const queue = createRenderQueue(async (wrap) => {
+    if (!wrap.isConnected || myPanel !== panelRef) return;
+    await setUpPage(wrap, targetWidth, renderPageToCanvas);
+  });
+  pageObserver = watchNearView(wraps, (wrap) => queue.request(wrap), 600);
+}
 
-    const fabricCanvas = new fabric.Canvas(fabricCanvasEl, {
-      width: cssWidth,
-      height: cssHeight,
-      selection: true,
-    });
+async function setUpPage(wrap, targetWidth, renderPageToCanvas) {
+  const i = Number(wrap.dataset.pageIndex);
 
-    const scale = sizeResult.width / cssWidth; // canvas px -> PDF points
-    const spansResult = await window.pywebview.api.get_text_spans(i);
-    const spans = spansResult.ok ? spansResult.spans : [];
-    const entry = { pageIndex: i, fabricCanvas, scale, spans, fieldsOverlay, linksOverlay };
-    pageEntries.push(entry);
+  const renderCanvas = document.createElement('canvas');
+  renderCanvas.className = 'edit-page-render';
+  wrap.appendChild(renderCanvas);
 
-    wireCanvasInteractions(fabricCanvas, i, entry);
-    fabricCanvas.on('object:added', () => {
-      dirty = true;
-    });
+  const fabricCanvasEl = document.createElement('canvas');
+  fabricCanvasEl.className = 'edit-page-fabric';
+  wrap.appendChild(fabricCanvasEl);
 
-    await refreshFormFields(entry);
-    await refreshLinks(entry);
-  }
+  const fieldsOverlay = document.createElement('div');
+  fieldsOverlay.className = 'edit-page-fields';
+  wrap.appendChild(fieldsOverlay);
+
+  const linksOverlay = document.createElement('div');
+  linksOverlay.className = 'edit-page-links';
+  wrap.appendChild(linksOverlay);
+
+  const { cssWidth, cssHeight } = await renderPageToCanvas(i + 1, renderCanvas, targetWidth);
+  if (!wrap.isConnected) return;
+  wrap.style.width = `${cssWidth}px`;
+  wrap.style.height = `${cssHeight}px`;
+
+  const fabricCanvas = new fabric.Canvas(fabricCanvasEl, {
+    width: cssWidth,
+    height: cssHeight,
+    selection: true,
+  });
+
+  const scale = Number(wrap.dataset.widthPt) / cssWidth; // canvas px -> PDF points
+  const entry = { pageIndex: i, fabricCanvas, scale, spans: [], fieldsOverlay, linksOverlay };
+  pageEntries.push(entry);
+  pageEntries.sort((a, b) => a.pageIndex - b.pageIndex);
+
+  wireCanvasInteractions(fabricCanvas, i, entry);
+  fabricCanvas.on('object:added', (e) => {
+    dirty = true;
+    if (e && e.target) lockObject(e.target);
+  });
+  applyModeToCanvas(fabricCanvas);
+  wrap.classList.add('ready');
+
+  const spansResult = await window.pywebview.api.get_text_spans(i);
+  entry.spans = spansResult.ok ? spansResult.spans : [];
+  await refreshFormFields(entry);
+  await refreshLinks(entry);
 }
 
 async function refreshLinks(entry) {
@@ -229,7 +351,7 @@ function selectLinkForEditing(entry, link) {
   syncLinkTypeVisibility();
   panelRef.querySelector('#edit-link-update-btn').classList.remove('hidden');
   panelRef.querySelector('#edit-link-delete-btn').classList.remove('hidden');
-  panelRef.querySelector('#edit-link-hint').textContent = 'Editing the selected link -- change the fields and click Update, or Delete it.';
+  panelRef.querySelector('#edit-link-hint').textContent = 'This link is selected. Change the fields and press Update Link, or press Delete Link.';
   setMode('link', { preserveLinkEdit: true });
 }
 
@@ -272,7 +394,7 @@ function clearLinkEditingState() {
   panelRef.querySelector('#edit-link-update-btn').classList.add('hidden');
   panelRef.querySelector('#edit-link-delete-btn').classList.add('hidden');
   panelRef.querySelector('#edit-link-hint').textContent =
-    'Drag on the page to place a new link, or click an existing one to edit it.';
+    'Drag on the page to place a new link, or click a link to change it.';
 }
 
 async function refreshFormFields(entry) {
@@ -413,6 +535,29 @@ function wireCanvasInteractions(fabricCanvas, pageIndex, entry) {
       });
       fabricCanvas.add(shape);
       drawing = { shape, startX: pointer.x, startY: pointer.y, isLink: true, entry };
+      return;
+    }
+
+    if (activeMode === 'redact') {
+      const color = panelRef.querySelector('#edit-redact-color').value;
+      const shape = new fabric.Rect({
+        left: pointer.x,
+        top: pointer.y,
+        width: 1,
+        height: 1,
+        fill: color,
+        opacity: 0.75,
+        stroke: '#e8590c',
+        strokeWidth: 1.5,
+        strokeDashArray: [5, 3],
+        selectable: true,
+      });
+      // The same record click-to-edit-text uses: at Save the backend
+      // removes the text under the box and fills the box.
+      shape.customIsRedaction = true;
+      shape.customRedactColor = color;
+      fabricCanvas.add(shape);
+      drawing = { shape, startX: pointer.x, startY: pointer.y, isRedaction: true };
       return;
     }
 
@@ -566,7 +711,21 @@ function wireCanvasInteractions(fabricCanvas, pageIndex, entry) {
       setMode('select');
       return;
     }
+    if (drawing && drawing.isRedaction) {
+      const { shape } = drawing;
+      drawing = null;
+      if (shape.width < 3 || shape.height < 3) {
+        fabricCanvas.remove(shape); // a click, not a box
+      } else {
+        shape.set({ selectable: false, evented: false });
+        shape.setCoords();
+      }
+      // Stay on Redact: there is often more than one thing to cover.
+      fabricCanvas.requestRenderAll();
+      return;
+    }
     if (drawing) {
+      drawing.shape.setCoords();
       drawing = null;
       setMode('select');
     }
@@ -746,19 +905,25 @@ function setMode(mode, { preserveLinkEdit = false } = {}) {
     .querySelector('#edit-shape-props')
     .classList.toggle('hidden', mode !== 'rectangle' && mode !== 'ellipse' && mode !== 'freehand');
   panelRef.querySelector('#edit-eraser-props').classList.toggle('hidden', mode !== 'eraser');
+  panelRef.querySelector('#edit-redact-props').classList.toggle('hidden', mode !== 'redact');
   panelRef.querySelector('#edit-highlight-props').classList.toggle('hidden', mode !== 'highlight');
   panelRef.querySelector('#edit-strikeout-props').classList.toggle('hidden', mode !== 'strikeout');
   panelRef.querySelector('#edit-form-field-props').classList.toggle('hidden', mode !== 'form-field');
   panelRef.querySelector('#edit-link-props').classList.toggle('hidden', mode !== 'link');
 
-  const cursor = mode === 'select' ? 'default' : 'crosshair';
-  pageEntries.forEach(({ fabricCanvas }) => {
-    fabricCanvas.defaultCursor = cursor;
-    fabricCanvas.selection = mode === 'select';
-    fabricCanvas.forEachObject((obj) => {
-      obj.selectable = mode === 'select';
-    });
+  pageEntries.forEach(({ fabricCanvas }) => applyModeToCanvas(fabricCanvas));
+}
+
+function applyModeToCanvas(fabricCanvas) {
+  const selecting = activeMode === 'select';
+  fabricCanvas.defaultCursor = selecting ? 'default' : 'crosshair';
+  fabricCanvas.selection = selecting;
+  if (!selecting) fabricCanvas.discardActiveObject();
+  fabricCanvas.forEachObject((obj) => {
+    obj.selectable = selecting;
+    obj.evented = selecting;
   });
+  fabricCanvas.requestRenderAll();
 }
 
 function deleteSelected() {
@@ -802,7 +967,6 @@ function setupToolbar() {
     panelRef.querySelector(`#${id}`).addEventListener('change', applyTextPropsToSelection);
   });
 
-  setMode('select');
 }
 
 function applyTextPropsToSelection() {
@@ -825,155 +989,89 @@ function applyTextPropsToSelection() {
 }
 
 async function runFindAndReplace() {
-  const statusEl = panelRef.querySelector('#edit-replace-status');
+  const status = () => panelRef.querySelector('#edit-replace-status');
   const term = panelRef.querySelector('#edit-find-term').value;
   const replacement = panelRef.querySelector('#edit-replace-term').value;
+  const api = window.pywebview.api;
 
-  if (dirty) {
-    const proceed = window.confirm(
-      'Replace All refreshes the page view, which will discard any not-yet-saved text/shapes/etc you added. Continue?',
-    );
-    if (!proceed) return;
+  // Step 1: count, and let the backend refuse a replace that would
+  // damage text. Nothing is changed yet.
+  setStatus(status(), 'Searching...');
+  const found = await api.edit_find_count(term, replacement);
+  if (!found.ok) {
+    setStatus(status(), found.error, true);
+    return;
   }
-
-  setStatus(statusEl, 'Searching...');
-  const result = await window.pywebview.api.edit_find_and_replace(term, replacement);
-  if (!result.ok) {
-    setStatus(statusEl, result.error, true);
+  if (found.matches === 0) {
+    setStatus(status(), 'No matches found.');
     return;
   }
 
-  const panelEl = panelRef;
-  await render(panelEl); // reflect the change -- also re-fetches fresh statusEl below
-  setStatus(panelRef.querySelector('#edit-replace-status'),
-    result.changed === 0 ? 'No matches found.' : `Replaced ${result.changed} occurrence(s).`);
-}
-
-async function objectToApiCall(obj, pageIndex, scale) {
-  if (obj.type === 'i-text' || obj.type === 'text' || obj.type === 'textbox') {
-    const text = obj.text || '';
-    if (!text.trim()) return null;
-    return window.pywebview.api.edit_add_text(
-      pageIndex,
-      obj.left * scale,
-      obj.top * scale,
-      text,
-      obj.fontSize * (obj.scaleY || 1) * scale,
-      obj.fill || '#000000',
-      obj.customFontFamily || 'Helvetica',
-      obj.fontWeight === 'bold',
-      obj.fontStyle === 'italic',
-    );
-  }
-
-  if (obj.type === 'rect' && obj.customIsRedaction) {
-    const w = obj.width * (obj.scaleX || 1);
-    const h = obj.height * (obj.scaleY || 1);
-    return window.pywebview.api.edit_add_redaction(
-      pageIndex,
-      obj.left * scale,
-      obj.top * scale,
-      (obj.left + w) * scale,
-      (obj.top + h) * scale,
-      obj.customRedactColor || '#ffffff',
-    );
-  }
-
-  if (obj.type === 'rect' && (obj.customAnnotType === 'highlight' || obj.customAnnotType === 'strikeout')) {
-    const w = obj.width * (obj.scaleX || 1);
-    const h = obj.height * (obj.scaleY || 1);
-    const call = obj.customAnnotType === 'highlight' ? 'edit_add_highlight' : 'edit_add_strikeout';
-    const fallback = obj.customAnnotType === 'highlight' ? '#eab308' : '#dc2626';
-    return window.pywebview.api[call](
-      pageIndex,
-      obj.left * scale,
-      obj.top * scale,
-      (obj.left + w) * scale,
-      (obj.top + h) * scale,
-      obj.customAnnotColor || fallback,
-    );
-  }
-
-  if (obj.type === 'polyline' && obj.customIsFreehand) {
-    const strokes = [obj.customStrokePoints.map(([x, y]) => [x * scale, y * scale])];
-    return window.pywebview.api.edit_add_freehand(
-      pageIndex,
-      strokes,
-      obj.customStrokeColor || '#000000',
-      (obj.customStrokeWidthPt || 2) * scale,
-    );
-  }
-
-  if (obj.type === 'polyline' && obj.customIsEraseStroke) {
-    const points = obj.customStrokePoints.map(([x, y]) => [x * scale, y * scale]);
-    return window.pywebview.api.edit_erase_stroke(
-      pageIndex,
-      points,
-      (obj.customEraseWidthPt || 16) * scale,
-      obj.customEraseColor || '#ffffff',
-    );
-  }
-
-  if (obj.type === 'rect' || obj.type === 'ellipse') {
-    const w = (obj.width ?? obj.rx * 2) * (obj.scaleX || 1);
-    const h = (obj.height ?? obj.ry * 2) * (obj.scaleY || 1);
-    return window.pywebview.api.edit_add_shape(
-      pageIndex,
-      obj.type === 'ellipse' ? 'ellipse' : 'rectangle',
-      obj.left * scale,
-      obj.top * scale,
-      (obj.left + w) * scale,
-      (obj.top + h) * scale,
-      obj.stroke || null,
-      obj.fill || null,
-      (obj.strokeWidth || 1) * scale,
-    );
-  }
-
-  if (obj.type === 'image' && obj.customBase64) {
-    const w = obj.width * (obj.scaleX || 1);
-    const h = obj.height * (obj.scaleY || 1);
-    return window.pywebview.api.edit_add_image(
-      pageIndex,
-      obj.left * scale,
-      obj.top * scale,
-      (obj.left + w) * scale,
-      (obj.top + h) * scale,
-      obj.customBase64,
-    );
-  }
-
-  return null;
-}
-
-async function runSave() {
-  const statusEl = panelRef.querySelector('#edit-status');
-  const saveBtn = panelRef.querySelector('#edit-save-btn');
-  saveBtn.disabled = true;
-  setStatus(statusEl, 'Saving...');
-
-  for (const { pageIndex, fabricCanvas, scale } of pageEntries) {
-    for (const obj of fabricCanvas.getObjects()) {
-      const result = await objectToApiCall(obj, pageIndex, scale);
-      if (result && !result.ok) {
-        setStatus(statusEl, result.error, true);
-        saveBtn.disabled = false;
-        return;
-      }
-    }
-  }
-
-  const result = await window.pywebview.api.edit_save();
-  if (!result.ok) {
-    setStatus(statusEl, result.error, true);
-    saveBtn.disabled = false;
+  // Step 2: the user confirms the number.
+  const unsavedNote = dirty
+    ? ' What you have drawn and not saved will be lost: press Cancel and Save first to keep it.' : '';
+  const go = await confirmDialog(
+    'Replace all?',
+    `"${term}" was found ${plural(found.matches, 'time')} on ${plural(found.pages, 'page')}. `
+      + `Replace with "${replacement}"? The changed lines are written again in the Helvetica font.${unsavedNote}`,
+    'Replace all',
+  );
+  if (!go) {
+    setStatus(status(), '');
     return;
   }
 
-  dirty = false;
+  const result = await runJob(status(), 'Replacing', () => api.edit_find_and_replace(term, replacement));
+  if (!result.ok) {
+    setStatus(status(), result.error, true);
+    return;
+  }
+
+  // The page pictures must show the new text.
   await window.notifyDocumentChanged();
-  setStatus(panelRef.querySelector('#edit-status'), result.message);
+  dirty = true; // the replace is in the document but not in a saved file yet
+  panelRef.querySelector('#edit-find-term').value = term;
+  panelRef.querySelector('#edit-replace-term').value = replacement;
+  setStatus(status(), `Replaced in ${plural(result.changed, 'place')}. Press Save to write the file.`);
+}
+
+function readObjects() {
+  return pageEntries.map(({ pageIndex, fabricCanvas, scale }) => ({
+    pageIndex,
+    scale,
+    objects: fabricCanvas.getObjects(),
+  }));
+}
+
+// Save: every drawn object goes to the backend in ONE call, which
+// applies them all and writes the file, or changes nothing. Up to 1.1.0
+// the objects were sent one by one; a failure half way left the first
+// ones burned into the document AND still on the page, so the next Save
+// wrote them a second time.
+async function runSave() {
+  const status = () => panelRef.querySelector('#edit-status');
+  const saveBtn = panelRef.querySelector('#edit-save-btn');
+  pageEntries.forEach(({ fabricCanvas }) => {
+    const active = fabricCanvas.getActiveObject();
+    if (active && active.isEditing) active.exitEditing();
+  });
+  const ops = collectOps(readObjects());
+
+  saveBtn.disabled = true;
+  const result = await runJob(status(), 'Saving', () => window.pywebview.api.edit_apply_batch(ops));
   saveBtn.disabled = false;
+
+  if (!result.ok && !result.cancelled) {
+    const where = Number.isInteger(result.failed_page) ? `Page ${result.failed_page + 1}: ` : '';
+    setStatus(status(), `${where}${result.error} Nothing was saved. Your changes are still on the page.`, true);
+    return;
+  }
+  if (result.ok) {
+    // Applied: the drawn objects are part of the file now and must
+    // leave the drawing layer, or they would be written again.
+    discard();
+  }
+  await finishJob(result, status);
 }
 
 function hasUnsavedChanges() {
@@ -990,14 +1088,16 @@ function hasUnsavedChanges() {
 // looking at it -- there's no reason to wait for a tab switch to
 // reflect that, and opening a new file already went through that same
 // confirm gate before this ever fires.
-function handleDocumentChanged(panelEl) {
+async function handleDocumentChanged(panelEl) {
   if (panelEl.classList.contains('active')) {
-    render(panelEl);
+    await render(panelEl);
   }
 }
 
 export function init(registerTool) {
-  registerTool('edit', { activate: render, onDocumentChanged: handleDocumentChanged, hasUnsavedChanges });
+  const module = { activate, onDocumentChanged: handleDocumentChanged, hasUnsavedChanges, discard };
+  registerTool('edit', module);
+  registerTool('redact', module);
   // Unlocking Pro while the Pro panel is on screen: show the editor at once.
   onLicenceChanged(() => {
     if (panelRef && panelRef.classList.contains('active') && panelRef.querySelector('.pro-panel') && proAllowed()) render(panelRef);
@@ -1007,6 +1107,17 @@ export function init(registerTool) {
 // Exposed for automated testing via evaluate_js -- Fabric canvas state
 // isn't reachable from plain DOM queries.
 window.__editDebug = {
+  // Puts a redaction box on a page that is already set up (screen pictures, tests).
+  addRedactBox: (pageIndex, left, top, width, height) => {
+    const entry = pageEntries.find((e) => e.pageIndex === pageIndex);
+    if (!entry) return false;
+    const shape = new fabric.Rect({ left, top, width, height, fill: '#000000', opacity: 0.75,
+      stroke: '#e8590c', strokeWidth: 1.5, strokeDashArray: [5, 3], selectable: false, evented: false });
+    shape.customIsRedaction = true;
+    shape.customRedactColor = '#000000';
+    entry.fabricCanvas.add(shape);
+    return true;
+  },
   objectCounts: () => pageEntries.map(({ fabricCanvas }) => fabricCanvas.getObjects().length),
   objectTypes: () => pageEntries.flatMap(({ fabricCanvas }) => fabricCanvas.getObjects().map((o) => o.type)),
   setActiveObjectText: (newText) => {

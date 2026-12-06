@@ -1,14 +1,15 @@
-import { emptyStateHtml, isDocumentLoaded, setStatus } from '../tool-helpers.js';
+import { emptyStateHtml, finishJob, isDocumentLoaded, runJob } from '../tool-helpers.js';
 
 let panelRef = null;
 
-function template() {
+function template(preset) {
+  const checked = (value) => (preset === value ? 'checked' : '');
   return `
     <div class="panel-heading">Compress</div>
-    <div class="panel-hint">Recompress embedded images and strip redundant data to shrink file size.</div>
+    <div class="panel-hint">Makes the file smaller. Pictures inside the PDF are stored again at lower quality. Text stays sharp.</div>
     <div class="panel-controls">
-      <label><input type="radio" name="compress-preset" value="standard" checked> Standard</label>
-      <label><input type="radio" name="compress-preset" value="strong"> Strong (smaller, more quality loss)</label>
+      <label><input type="radio" name="compress-preset" value="standard" ${checked('standard')}> Standard</label>
+      <label><input type="radio" name="compress-preset" value="strong" ${checked('strong')}> Strong (smaller file, lower picture quality)</label>
       <button id="compress-run-btn" class="primary-btn">Compress</button>
     </div>
     <div id="compress-status" class="status-message"></div>
@@ -19,35 +20,30 @@ function template() {
 async function render(panelEl) {
   panelRef = panelEl;
   if (!(await isDocumentLoaded())) {
-    panelEl.innerHTML = emptyStateHtml('No PDF loaded yet for Compress.');
+    panelEl.innerHTML = emptyStateHtml();
     return;
   }
-  panelEl.innerHTML = template();
+  let preset = 'standard';
+  try {
+    const prefs = await window.pywebview.api.get_preferences();
+    if (prefs.ok && prefs.compress_preset === 'strong') preset = 'strong';
+  } catch {
+    // Standard
+  }
+  panelEl.innerHTML = template(preset);
   const { renderPageThumbnails } = await import('../pdf-view.js');
   await renderPageThumbnails(panelEl.querySelector('#compress-preview'));
   panelEl.querySelector('#compress-run-btn').addEventListener('click', runCompress);
 }
 
 async function runCompress() {
-  const statusEl = panelRef.querySelector('#compress-status');
+  const status = () => panelRef.querySelector('#compress-status');
   const runBtn = panelRef.querySelector('#compress-run-btn');
   const preset = panelRef.querySelector('input[name="compress-preset"]:checked').value;
-
   runBtn.disabled = true;
-  setStatus(statusEl, 'Compressing...');
-
-  const result = await window.pywebview.api.run_compress(preset);
+  const result = await runJob(status(), 'Compressing', () => window.pywebview.api.run_compress(preset));
   runBtn.disabled = false;
-
-  if (!result.ok) {
-    setStatus(statusEl, result.error, true);
-    return;
-  }
-  // notifyDocumentChanged() rebuilds this panel (its onDocumentChanged is
-  // this same render()), which would wipe a status set beforehand -- so
-  // rebuild first, then set the message on the fresh element.
-  await window.notifyDocumentChanged();
-  setStatus(panelRef.querySelector('#compress-status'), result.message);
+  await finishJob(result, status);
 }
 
 export function init(registerTool) {

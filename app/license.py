@@ -45,8 +45,15 @@ GUMROAD_PRODUCT_ID = "axdBgHZYRxhe_DwQrVCwog=="
 # variable SPE_OWNER_KEY on the owner's own computer; when that is not set,
 # this path is switched off.
 OWNER_OVERRIDE_KEY = os.environ.get("SPE_OWNER_KEY", "")
+# The same thing under the new name. Either variable works.
+OWNER_OVERRIDE_KEY_KANTAN = os.environ.get("KANTAN_OWNER_KEY", "")
 
-APP_DATA_FOLDER_NAME = "SimplePdfEditor"
+APP_DATA_FOLDER_NAME = "KantanPDF"
+# The settings folder of Simple PDF Editor 1.x. Its licence and trial
+# files are copied over once (see migrate_old_app_data) and the folder is
+# left where it is.
+OLD_APP_DATA_FOLDER_NAME = "SimplePdfEditor"
+MIGRATED_MARKER = "migrated-from-simple-pdf-editor.txt"
 ACTIVATION_FILENAME = "activation.json"
 
 # Free and Pro in one program. Pro = the page editor (Edit). The other
@@ -62,6 +69,29 @@ class LicenseError(Exception):
     """User-facing licensing failure — message is safe to show as-is."""
 
 
+def migrate_old_app_data(old_dir: Path, new_dir: Path) -> list[str]:
+    """Copies the licence and the trial start date of Simple PDF Editor
+    1.x into the Kantan PDF settings folder. Runs once: a marker file in
+    the new folder says it is done. A file already in the new folder is
+    never overwritten. The old folder is not changed. Returns the names
+    of the files copied. Never raises."""
+    copied: list[str] = []
+    try:
+        marker = new_dir / MIGRATED_MARKER
+        if marker.exists():
+            return copied
+        if old_dir.is_dir():
+            for name in (ACTIVATION_FILENAME, TRIAL_FILENAME):
+                src, dst = old_dir / name, new_dir / name
+                if src.is_file() and not dst.exists():
+                    dst.write_bytes(src.read_bytes())
+                    copied.append(name)
+        marker.write_text("Settings of Simple PDF Editor were copied here once.\n", encoding="utf-8")
+    except OSError:
+        pass
+    return copied
+
+
 def app_data_dir() -> Path:
     if os.name == "nt":
         base = Path(os.environ.get("APPDATA", str(Path.home())))
@@ -69,6 +99,7 @@ def app_data_dir() -> Path:
         base = Path.home() / ".config"
     d = base / APP_DATA_FOLDER_NAME
     d.mkdir(parents=True, exist_ok=True)
+    migrate_old_app_data(base / OLD_APP_DATA_FOLDER_NAME, d)
     return d
 
 
@@ -146,14 +177,14 @@ def _do_gumroad_request(license_key: str) -> dict:
         )
     except requests.RequestException as e:
         raise LicenseError(
-            "Could not reach Gumroad to verify your license. Check your internet "
+            "Could not reach the licence server to check your key. Check your internet "
             "connection and try again."
         ) from e
 
     try:
         data = resp.json()
     except ValueError as e:
-        raise LicenseError("Unexpected response from Gumroad. Please try again.") from e
+        raise LicenseError("Unexpected answer from the licence server. Please try again.") from e
 
     if not data.get("success"):
         raise LicenseError(data.get("message") or "That license key isn't valid. Please check it and try again.")
@@ -177,9 +208,9 @@ def verify_license_online(license_key: str) -> dict:
         result = _verify_via_worker(license_key)
     except HardTimeoutError as e:
         raise LicenseError(
-            "Could not reach Gumroad to verify your license (timed out). This can "
-            "happen if antivirus or security software is intercepting your internet "
-            "connection -- check your connection and try again."
+            "Could not reach the licence server to check your key (timed out). This can "
+            "happen when antivirus or security software holds up the internet "
+            "connection. Check your connection and try again."
         ) from e
     except WorkerCallError as e:
         raise LicenseError(
@@ -199,18 +230,19 @@ def activate(license_key: str) -> None:
     """
     license_key = (license_key or "").strip()
 
-    if OWNER_OVERRIDE_KEY and license_key and hmac.compare_digest(license_key, OWNER_OVERRIDE_KEY):
-        # Owner bypass: no Gumroad call, no internet needed at all.
-        _save_activation(license_key, get_machine_fingerprint())
-        return
+    for owner_key in (OWNER_OVERRIDE_KEY, OWNER_OVERRIDE_KEY_KANTAN):
+        if owner_key and license_key and hmac.compare_digest(license_key, owner_key):
+            # Owner bypass: no Gumroad call, no internet needed at all.
+            _save_activation(license_key, get_machine_fingerprint())
+            return
 
     data = verify_license_online(license_key)
     uses = data.get("uses", 1)
 
     if uses is not None and uses > 1:
         raise LicenseError(
-            "This license is already active on another device. "
-            "Buy another license on Gumroad if you need it on a second device."
+            "This licence is already active on another computer. "
+            "Buy another licence if you need it on a second computer."
         )
 
     _save_activation(license_key, get_machine_fingerprint())

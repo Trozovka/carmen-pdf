@@ -1,4 +1,5 @@
-import { fileToBase64, setStatus } from '../tool-helpers.js';
+import { fileToBase64, finishJob, runJob, setStatus } from '../tool-helpers.js';
+import { escapeHtml } from '../util.js';
 
 // { path, name } -- path is always real (either from the native file
 // dialog, or a temp upload path from a drop -- see save_temp_upload).
@@ -7,15 +8,16 @@ let panelRef = null;
 
 function template() {
   return `
-    <div class="panel-heading">Merge</div>
-    <div class="panel-hint">Combine multiple PDFs into one, in the order listed below. Drag rows to reorder.</div>
+    <div class="panel-heading">Merge PDFs</div>
+    <div class="panel-hint">This tool takes <strong>several PDF files</strong> and joins them into one, top to bottom.
+      It does not use the PDF that is open. Drag the rows to change the order.</div>
     <div class="panel-controls">
-      <button id="merge-choose-btn">Choose PDFs...</button>
+      <button id="merge-choose-btn">Add PDFs</button>
       <button id="merge-run-btn" class="primary-btn" disabled>Merge</button>
-      <button id="merge-clear-btn">Clear</button>
+      <button id="merge-clear-btn">Clear list</button>
     </div>
-    <div id="merge-file-list" class="merge-file-list"></div>
     <div id="merge-status" class="status-message"></div>
+    <div id="merge-file-list" class="merge-file-list"></div>
   `;
 }
 
@@ -24,7 +26,9 @@ function renderList() {
   listEl.innerHTML = '';
 
   if (files.length === 0) {
-    listEl.innerHTML = '<p class="panel-hint">No files yet -- choose PDFs or drag them in.</p>';
+    listEl.innerHTML = '<div class="list-empty">No files yet. Press "Add PDFs" or drag PDF files in here.</div>';
+  } else if (files.length === 1) {
+    listEl.insertAdjacentHTML('beforeend', '<div class="list-note">Add at least one more PDF.</div>');
   }
 
   files.forEach((f, index) => {
@@ -32,9 +36,11 @@ function renderList() {
     row.className = 'merge-file-row';
     row.draggable = true;
     row.dataset.index = String(index);
+    // The file name comes from outside the app: escaped, never put in as HTML.
     row.innerHTML = `
       <span class="drag-handle" title="Drag to reorder">&#8942;&#8942;</span>
-      <span class="merge-file-name">${f.name}</span>
+      <span class="merge-file-number">${index + 1}.</span>
+      <span class="merge-file-name">${escapeHtml(f.name)}</span>
       <button class="remove-btn" data-index="${index}">Remove</button>
     `;
     listEl.appendChild(row);
@@ -86,35 +92,27 @@ async function addFilesFromPaths(paths) {
 
 async function addFilesFromDrop(fileList) {
   const statusEl = panelRef.querySelector('#merge-status');
+  const problems = [];
   for (const file of fileList) {
     setStatus(statusEl, `Reading ${file.name}...`);
     const base64 = await fileToBase64(file);
     const result = await window.pywebview.api.save_temp_upload(file.name, base64);
     if (!result.ok) {
-      setStatus(statusEl, `${file.name}: ${result.error}`, true);
+      problems.push(`${file.name}: ${result.error}`);
       continue;
     }
     files.push({ path: result.path, name: file.name });
   }
-  setStatus(statusEl, '');
+  setStatus(statusEl, problems.join('\n'), problems.length > 0);
   renderList();
 }
 
 async function runMerge() {
-  const statusEl = panelRef.querySelector('#merge-status');
+  const status = () => panelRef.querySelector('#merge-status');
   const runBtn = panelRef.querySelector('#merge-run-btn');
   runBtn.disabled = true;
-  setStatus(statusEl, 'Merging...');
-
-  const result = await window.pywebview.api.run_merge(files.map((f) => f.path));
-  if (!result.ok) {
-    setStatus(statusEl, result.error, true);
-    runBtn.disabled = files.length < 2;
-    return;
-  }
-
-  setStatus(statusEl, result.message);
-  await window.notifyDocumentChanged();
+  const result = await runJob(status(), 'Merging', () => window.pywebview.api.run_merge(files.map((f) => f.path)));
+  await finishJob(result, status);
   runBtn.disabled = files.length < 2;
 }
 
@@ -144,5 +142,10 @@ async function handleDrop(fileList) {
 }
 
 export function init(registerTool) {
-  registerTool('merge', { activate, handleDrop });
+  registerTool('merge', {
+    activate,
+    handleDrop,
+    acceptsFile: (f) => f.name.toLowerCase().endsWith('.pdf'),
+    dropHint: 'Drop PDFs to add them to the list',
+  });
 }

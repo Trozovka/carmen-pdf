@@ -1,6 +1,7 @@
 """
-Every tool writes into ONE shared output folder in the user's real
-Documents folder -- resolved via Windows' actual known-folder API
+By default every tool writes into ONE shared output folder in the user's
+real Documents folder (Preferences can change this to "beside the source
+file" or "ask each time", see app/api.py) -- resolved via Windows' actual known-folder API
 (SHGetKnownFolderPath), not just Path.home() / "Documents", since that
 guess can be wrong under OneDrive-redirected or localized/moved
 Documents folders. Deliberately outside the app's own install
@@ -21,7 +22,11 @@ import os
 import uuid
 from pathlib import Path
 
-OUTPUT_FOLDER_NAME = "Simple PDF Editor Output"
+OUTPUT_FOLDER_NAME = "Kantan PDF Output"
+# The folder Simple PDF Editor 1.x made. When it is already there the app
+# keeps using it, so a user who upgrades finds old and new results in one
+# place.
+OLD_OUTPUT_FOLDER_NAME = "Simple PDF Editor Output"
 
 _FOLDERID_DOCUMENTS = "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"
 
@@ -59,6 +64,9 @@ def get_output_dir() -> Path:
     """Creates (if missing) and returns the one shared output folder
     every tool writes into."""
     base = _known_documents_folder() or (Path.home() / "Documents")
+    old_dir = base / OLD_OUTPUT_FOLDER_NAME
+    if old_dir.is_dir() and not (base / OUTPUT_FOLDER_NAME).is_dir():
+        return old_dir
     out_dir = base / OUTPUT_FOLDER_NAME
     out_dir.mkdir(parents=True, exist_ok=True)
     return out_dir

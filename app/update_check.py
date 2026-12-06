@@ -1,13 +1,12 @@
 """
 Checks a small public version manifest for a newer release.
 
-This repo is private/closed-source, so a shipped .exe can't safely query
-GitHub's API directly for its own latest release -- private-repo endpoints
-need auth, and embedding a token in a distributed binary would let anyone
-extract and misuse it. https://github.com/Trozovka/app-versions is a
+The build repo is private, so a shipped .exe can't query GitHub's API for
+its own latest release (that needs a token, and a token must never be put
+in a program). https://github.com/Trozovka/app-versions is a
 separate, small PUBLIC repo whose versions.json this polls instead, keyed
 by this repo's name. Keep APP_VERSION (app/version.py) and that manifest's
-"simple-pdf-editor" entry in sync on each release -- see that repo's
+"kantan-pdf" entry (older: "simple-pdf-editor") in sync on each release -- see that repo's
 README for the (manual, not yet CI-automated) update steps.
 """
 import requests
@@ -16,7 +15,9 @@ from app.net import run_worker_subprocess
 from app.version import APP_NAME, APP_VERSION
 
 VERSIONS_MANIFEST_URL = "https://raw.githubusercontent.com/Trozovka/app-versions/main/versions.json"
-MANIFEST_KEY = "simple-pdf-editor"
+MANIFEST_KEY = "kantan-pdf"
+# The key used up to 1.1.0. Read when the new key is not in the file yet.
+OLD_MANIFEST_KEY = "simple-pdf-editor"
 
 # Buffer above the requests-level timeout= passed to the worker, so the
 # parent's subprocess.run() ceiling is always a little looser than the
@@ -43,7 +44,8 @@ def _fetch_manifest_entry(timeout: int) -> dict:
         headers={"User-Agent": f"{APP_NAME.replace(' ', '')}-App"},
     )
     response.raise_for_status()
-    entry = response.json()[MANIFEST_KEY]
+    manifest = response.json()
+    entry = manifest[MANIFEST_KEY] if MANIFEST_KEY in manifest else manifest[OLD_MANIFEST_KEY]
     if _parse_version(entry["version"]) is None:
         raise ValueError(f"Unparseable version in manifest: {entry['version']!r}")
     return entry

@@ -1,6 +1,8 @@
-// Settings (the gear, top right): Licence, Check for updates,
-// Suggest an improvement, About. Also keeps the plan tag in the top bar
-// and the PRO tag on the Edit tool up to date.
+// Settings (the gear, top right): How to use, Preferences, Licence,
+// Check for updates, Suggest an improvement, About. Also keeps the plan
+// tag in the top bar and the PRO tags in the tool list up to date.
+import { closeModal, openModal } from './modal.js';
+import { escapeHtml, plural } from './util.js';
 
 const api = () => window.pywebview.api;
 let status = { plan: 'free', trial_days_left: 0, price: '', buy_url: '', trial_days: 30 };
@@ -18,12 +20,13 @@ export function onLicenceChanged(fn) {
   listeners.push(fn);
 }
 
+export function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme === 'night' ? 'night' : 'day';
+}
+
 function planLine() {
   if (status.plan === 'pro') return 'Pro is active on this computer';
-  if (status.plan === 'trial') {
-    const d = status.trial_days_left;
-    return `Free trial of Pro: ${d} day${d === 1 ? '' : 's'} left`;
-  }
+  if (status.plan === 'trial') return `Free trial of Pro: ${plural(status.trial_days_left, 'day')} left`;
   return 'Free version';
 }
 
@@ -35,27 +38,108 @@ export async function refreshLicence() {
   }
   const tag = document.getElementById('plan-tag');
   tag.textContent = status.plan === 'pro' ? 'Pro' : status.plan === 'trial'
-    ? `Pro trial: ${status.trial_days_left} day${status.trial_days_left === 1 ? '' : 's'} left` : 'Free version';
+    ? `Pro trial: ${plural(status.trial_days_left, 'day')} left` : 'Free version';
   tag.classList.remove('hidden');
-  document.getElementById('edit-pro-tag').classList.toggle('hidden', status.plan === 'pro');
+  document.querySelectorAll('.pro-tag').forEach((el) => el.classList.toggle('hidden', status.plan === 'pro'));
   document.getElementById('menu-licence-line').textContent = planLine();
   listeners.forEach((fn) => fn(status));
   return status;
 }
 
-function closeModal() {
-  document.getElementById('modal-root').innerHTML = '';
+function wireLinks(modal) {
+  modal.querySelectorAll('a[data-url]').forEach((a) => a.addEventListener('click', async (e) => {
+    e.preventDefault();
+    const r = await api().open_external_url(a.dataset.url);
+    if (!r.ok) window.showToast(r.error, true);
+  }));
 }
 
-function openModal(html) {
-  const root = document.getElementById('modal-root');
-  root.innerHTML = `<div class="modal-back"><div class="modal" role="dialog">${html}</div></div>`;
-  const back = root.querySelector('.modal-back');
-  back.addEventListener('mousedown', (e) => {
-    if (e.target === back) closeModal();
-  });
-  root.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeModal));
-  return root.querySelector('.modal');
+export function showHowTo() {
+  openModal(`
+    <h2>How to use</h2>
+    <ol class="howto-steps">
+      <li><strong>Open a PDF.</strong> Press "Open PDF", or drag the file into the window.</li>
+      <li><strong>Pick a tool on the left.</strong> The line under the top bar tells you what to do next.</li>
+      <li><strong>Press the button of the tool.</strong> The result is a new file. Your own file is not changed.</li>
+      <li><strong>Find the result.</strong> Press "Open file" or "Open folder" on the result line.</li>
+    </ol>
+    <h3>The tools</h3>
+    <ul class="howto-list">
+      <li><strong>Merge PDFs</strong> and <strong>Images to PDF</strong> take several files of their own. Add them, put them in order, press the button.</li>
+      <li><strong>Split / Extract, Reorder, Delete Pages, Rotate</strong> work on the pages of the open PDF. Pages are typed like 1,3,5-8.</li>
+      <li><strong>Edit</strong>: add text, shapes, pictures, highlight, fill forms, add links. Nothing is in the file until you press Save.</li>
+      <li><strong>Redact</strong>: draw a box and press Save. It removes the text under the box. Open the result and check it before you send it.</li>
+      <li><strong>Compress</strong> makes the file smaller. Pictures in the file lose some quality.</li>
+      <li><strong>Pages to pictures</strong> saves each page as PNG or JPG.</li>
+      <li><strong>Document details</strong> changes title, author, subject and keywords.</li>
+      <li><strong>Add password</strong> and <strong>Remove password</strong>: the file asks for the password when it is opened. To remove it you must type it.</li>
+    </ul>
+    <h3>Where the results go</h3>
+    <p>Settings &gt; Preferences: the Kantan PDF folder in Documents, beside your own file, or ask each time.
+       A file that is already there is never replaced without asking. The new one gets a number, like "report (1).pdf".</p>
+    <div class="modal-actions"><button data-close class="primary-btn">Close</button></div>
+  `, { wide: true });
+}
+
+export async function showPreferences() {
+  let prefs;
+  try {
+    prefs = await api().get_preferences();
+  } catch {
+    prefs = { ok: false };
+  }
+  if (!prefs.ok) {
+    window.showToast('The preferences could not be read.', true);
+    return;
+  }
+  const radio = (value, title, note) => `
+    <label class="choice">
+      <input type="radio" name="pref-output" value="${value}" ${prefs.output_mode === value ? 'checked' : ''}>
+      <span><strong>${title}</strong><small>${note}</small></span>
+    </label>`;
+  const m = openModal(`
+    <h2>Preferences</h2>
+    <h3>Where results are saved</h3>
+    ${radio('app_folder', 'In the Kantan PDF folder', escapeHtml(prefs.output_folder || 'Documents'))}
+    ${radio('beside_source', 'Beside the file I opened', 'Same folder as your own file. Your file is not replaced.')}
+    ${radio('ask', 'Ask each time', 'A Save As window opens for every result.')}
+    <h3>Compress</h3>
+    <label class="field-row">Strength to start with
+      <select id="pref-compress">
+        <option value="standard" ${prefs.compress_preset === 'standard' ? 'selected' : ''}>Standard</option>
+        <option value="strong" ${prefs.compress_preset === 'strong' ? 'selected' : ''}>Strong (smaller file, lower picture quality)</option>
+      </select>
+    </label>
+    <h3>Look</h3>
+    <div class="segmented" id="pref-theme">
+      <button data-theme-choice="day" class="${prefs.theme === 'day' ? 'active' : ''}">Day</button>
+      <button data-theme-choice="night" class="${prefs.theme === 'night' ? 'active' : ''}">Night</button>
+    </div>
+    <div id="pref-status" class="status-message"></div>
+    <div class="modal-actions"><button data-close class="primary-btn">Close</button></div>
+  `);
+  const out = m.querySelector('#pref-status');
+  const save = async (changes) => {
+    let r;
+    try {
+      r = await api().set_preferences(changes);
+    } catch {
+      r = { ok: false, error: 'The preferences could not be saved.' };
+    }
+    out.classList.toggle('error', !r.ok);
+    out.textContent = r.ok ? 'Saved.' : r.error;
+    return r;
+  };
+  m.querySelectorAll('input[name="pref-output"]').forEach((el) => el.addEventListener('change', () => {
+    if (el.checked) save({ output_mode: el.value });
+  }));
+  m.querySelector('#pref-compress').addEventListener('change', (e) => save({ compress_preset: e.target.value }));
+  m.querySelectorAll('[data-theme-choice]').forEach((btn) => btn.addEventListener('click', async () => {
+    const theme = btn.dataset.themeChoice;
+    applyTheme(theme);
+    m.querySelectorAll('[data-theme-choice]').forEach((b) => b.classList.toggle('active', b === btn));
+    await save({ theme });
+  }));
 }
 
 export function showLicence() {
@@ -64,10 +148,11 @@ export function showLicence() {
     <h2>Licence</h2>
     <p><strong>${planLine()}.</strong></p>
     ${isPro ? '<p>Thank you for buying Pro. Nothing more to do.</p>' : `
-    <p>Free for good: Merge, Split / Extract, Reorder, Delete Pages, Rotate and Compress.</p>
-    <p>Pro adds the page editor (Edit): text, shapes, pictures, highlight, blackout, forms, links,
-       find and replace. ${status.price}. No subscription.</p>
-    <p>Already bought? Paste the licence key from your Gumroad email.</p>
+    <p>Free for good: Merge PDFs, Images to PDF, Split / Extract, Reorder, Delete Pages, Rotate, Compress,
+       Pages to pictures, Document details and the password tools.</p>
+    <p>Pro adds the page editor (Edit and Redact): text, shapes, pictures, highlight, redact, forms, links,
+       find and replace. ${escapeHtml(status.price)}. No subscription.</p>
+    <p>Already bought? Paste the licence key from your purchase email.</p>
     <input type="text" id="licence-key" placeholder="Licence key" spellcheck="false">
     <div id="licence-status" class="status-message"></div>
     <p class="small">The key is checked once over the internet. After that Pro works offline.</p>`}
@@ -107,7 +192,7 @@ export function showLicence() {
 export function showSuggest() {
   const m = openModal(`
     <h2>Suggest an improvement</h2>
-    <p>What should Simple PDF Editor do better? Something missing, something wrong, something hard to find.</p>
+    <p>What should Kantan PDF do better? Something missing, something wrong, something hard to find.</p>
     <textarea id="suggest-text" maxlength="4000" placeholder="Your suggestion"></textarea>
     <div id="suggest-status" class="status-message"></div>
     <p class="small">"Send by email" opens your own mail program with this text. It goes to the author,
@@ -130,20 +215,18 @@ export function showSuggest() {
 export async function showAbout() {
   const info = await api().get_app_info();
   const m = openModal(`
-    <h2>Simple PDF Editor</h2>
-    <p>Version ${info.version}</p>
+    <h2>Kantan PDF</h2>
+    <p>Version ${escapeHtml(info.version)}</p>
     <p>Join, split, tidy and edit PDF files on your own computer. No account. Nothing is uploaded.</p>
     <p>Made by John Winsome Munar, Master Mariner.</p>
-    <p>Website: <a href="#" data-url="https://captainmunar.com">captainmunar.com</a><br>
-       GitHub: <a href="#" data-url="https://github.com/Trozovka">github.com/Trozovka</a></p>
+    <p>Website: <a href="#" data-url="https://captainmunar.com">https://captainmunar.com</a><br>
+       Email: <a href="#" data-url="mailto:hello@captainmunar.com">hello@captainmunar.com</a></p>
+    <p>Open source, AGPL-3.0.<br>
+       Source code: <a href="#" data-url="https://github.com/Trozovka/simple-pdf-editor-releases">github.com/Trozovka/simple-pdf-editor-releases</a></p>
     <p class="small">Keep your original file until you have checked the result. The program is provided as it is, without warranty.</p>
     <div class="modal-actions"><button data-close class="primary-btn">Close</button></div>
   `);
-  m.querySelectorAll('a[data-url]').forEach((a) => a.addEventListener('click', async (e) => {
-    e.preventDefault();
-    const r = await api().open_external_url(a.dataset.url);
-    if (!r.ok) window.showToast(r.error, true);
-  }));
+  wireLinks(m);
 }
 
 export async function setupSettings(checkForUpdates) {
@@ -155,9 +238,11 @@ export async function setupSettings(checkForUpdates) {
   });
   document.addEventListener('click', () => menu.classList.add('hidden'));
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { menu.classList.add('hidden'); closeModal(); }
+    if (e.key === 'Escape') menu.classList.add('hidden');
   });
   const actions = {
+    howto: showHowTo,
+    preferences: showPreferences,
     licence: showLicence,
     updates: () => checkForUpdates(false),
     suggest: showSuggest,

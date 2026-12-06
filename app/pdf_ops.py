@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 
+import fitz
 import pikepdf
-from PIL import Image
+from PIL import Image, ImageOps
 
 
 class PdfOpsError(Exception):
@@ -101,19 +102,26 @@ def get_page_count(path: str) -> int:
 
 # --- merge -----------------------------------------------------------------
 
-def merge_pdfs(paths: list[str], out_path: str) -> int:
+def merge_pdfs(paths: list[str], out_path: str, progress=None) -> int:
     """Combines PDFs in the given order into one file at out_path.
-    Returns the total page count of the merged file."""
+    Returns the total page count of the merged file. progress, when
+    given, is called with a short text for each file."""
     if len(paths) < 2:
         raise PdfOpsError("Choose at least two PDFs to merge.")
 
     new_pdf = pikepdf.Pdf.new()
-    for path in paths:
+    for number, path in enumerate(paths, start=1):
+        if progress:
+            progress(f"File {number} of {len(paths)}")
         try:
             with pikepdf.Pdf.open(path) as src:
                 new_pdf.pages.extend(src.pages)
+        except pikepdf.PasswordError as e:
+            raise PdfOpsError(
+                f"\"{Path(path).name}\" has a password. Open it alone, use Remove password, then merge the result."
+            ) from e
         except pikepdf.PdfError as e:
-            raise PdfOpsError(f"Could not read \"{Path(path).name}\" — it may be corrupted or password-protected.") from e
+            raise PdfOpsError(f"Could not read \"{Path(path).name}\". The file may be damaged.") from e
 
     new_pdf.save(out_path)
     return len(new_pdf.pages)
@@ -206,7 +214,7 @@ COMPRESSION_PRESETS: dict[str, CompressionPreset] = {
 _MIN_IMAGE_SIDE_TO_TOUCH = 100  # skip tiny icons/line art -- not worth the quality loss
 
 
-def compress_pdf(path: str, out_path: str, preset: str = "standard") -> dict:
+def compress_pdf(path: str, out_path: str, preset: str = "standard", progress=None) -> dict:
     """Recompresses embedded raster images and strips redundant PDF
     data. Returns a dict with original_size/compressed_size in bytes."""
     if preset not in COMPRESSION_PRESETS:
@@ -215,7 +223,10 @@ def compress_pdf(path: str, out_path: str, preset: str = "standard") -> dict:
     original_size = Path(path).stat().st_size
 
     with pikepdf.Pdf.open(path) as pdf:
-        for page in pdf.pages:
+        total = len(pdf.pages)
+        for number, page in enumerate(pdf.pages, start=1):
+            if progress:
+                progress(f"Page {number} of {total}")
             for _name, raw_image in page.get_images().items():
                 _try_recompress_image(raw_image, settings)
 
@@ -277,3 +288,135 @@ def _try_recompress_image(raw_image: pikepdf.Object, settings: CompressionPreset
     raw_image.Width = pil_img.width
     raw_image.Height = pil_img.height
     raw_image.BitsPerComponent = 8
+
+
+# --- password ----------------------------------------------------------------
+
+MAX_PASSWORD_LENGTH = 127  # limit of the AES-256 PDF password, in UTF-8 bytes
+
+
+def check_new_password(password: str) -> str:
+    password = password or ""
+    if not password:
+        raise PdfOpsError("Type a password first.")
+    if len(password.encode("utf-8")) > MAX_PASSWORD_LENGTH:
+        raise PdfOpsError("This password is too long.")
+    return password
+
+
+def encrypt_pdf(path: str, out_path: str, password: str) -> None:
+    """Writes a copy that asks for `password` when it is opened
+    (AES-256). The same password is set as the owner password; no
+    permission flags are used, they do not protect anything."""
+    password = check_new_password(password)
+    with pikepdf.Pdf.open(path) as pdf:
+        pdf.save(out_path, encryption=pikepdf.Encryption(user=password, owner=password, R=6))
+
+
+# --- pictures to PDF ---------------------------------------------------------
+
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp")
+A4_PORTRAIT = (595.0, 842.0)
+PAGE_SIZE_CHOICES = ("a4", "image")
+
+
+def _picture_bytes(path: str) -> tuple[bytes, int, int, float]:
+    """(bytes ready for the PDF, width px, height px, dots per inch).
+    A plain JPEG goes in as it is, with no second compression. Other
+    pictures are turned the right way up, put on white when they have
+    see-through parts, and stored without loss."""
+    try:
+        with Image.open(path) as img:
+            dpi = img.info.get("dpi", (96, 96))[0] or 96
+            turned = ImageOps.exif_transpose(img)
+            if img.format == "JPEG" and turned is img and img.mode in ("RGB", "L"):
+                return Path(path).read_bytes(), img.width, img.height, float(dpi)
+            img = turned
+            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                rgba = img.convert("RGBA")
+                white = Image.new("RGB", rgba.size, (255, 255, 255))
+                white.paste(rgba, mask=rgba.split()[3])
+                img = white
+            elif img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            buffer = BytesIO()
+            img.save(buffer, format="PNG")
+            return buffer.getvalue(), img.width, img.height, float(dpi)
+    except Exception as e:
+        raise PdfOpsError(f"Could not read the picture \"{Path(path).name}\".") from e
+
+
+def images_to_pdf(image_paths: list[str], out_path: str, page_size: str = "a4", progress=None) -> int:
+    """One page per picture, in the given order. page_size "a4" fits
+    each picture on an A4 page (upright or on its side, whichever suits
+    the picture); "image" makes each page the size of its picture.
+    Returns the number of pages."""
+    if not image_paths:
+        raise PdfOpsError("Choose at least one picture.")
+    if page_size not in PAGE_SIZE_CHOICES:
+        raise PdfOpsError("Unknown page size.")
+
+    doc = fitz.open()
+    try:
+        for number, path in enumerate(image_paths, start=1):
+            if progress:
+                progress(f"Picture {number} of {len(image_paths)}")
+            data, width_px, height_px, dpi = _picture_bytes(path)
+            if page_size == "a4":
+                page_w, page_h = A4_PORTRAIT if height_px >= width_px else (A4_PORTRAIT[1], A4_PORTRAIT[0])
+                scale = min(page_w / width_px, page_h / height_px)
+                w, h = width_px * scale, height_px * scale
+                rect = fitz.Rect((page_w - w) / 2, (page_h - h) / 2, (page_w + w) / 2, (page_h + h) / 2)
+            else:
+                page_w = min(14400.0, max(72.0, width_px * 72.0 / dpi))
+                page_h = page_w * height_px / width_px
+                rect = fitz.Rect(0, 0, page_w, page_h)
+            page = doc.new_page(width=page_w, height=page_h)
+            try:
+                page.insert_image(rect, stream=data)
+            except Exception as e:
+                raise PdfOpsError(f"Could not read the picture \"{Path(path).name}\".") from e
+        doc.save(out_path, deflate=True)
+        return doc.page_count
+    finally:
+        doc.close()
+
+
+# --- pages to pictures ---------------------------------------------------------
+
+EXPORT_FORMATS = {"png": "png", "jpg": "jpeg"}
+EXPORT_DPI_CHOICES = (72, 150, 300)
+_MAX_EXPORT_PIXELS = 80_000_000  # a very large page is made at a lower dpi instead of failing
+
+
+def export_page_images(path: str, page_indices: list[int], out_dir: Path, stem: str,
+                       fmt: str = "png", dpi: int = 150, progress=None) -> list[Path]:
+    """Writes one picture per page into out_dir (which must exist) as
+    "<stem>_page<N>.<fmt>". Returns the files written, in page order."""
+    if fmt not in EXPORT_FORMATS:
+        raise PdfOpsError("Choose PNG or JPG.")
+    if dpi not in EXPORT_DPI_CHOICES:
+        raise PdfOpsError("Choose 72, 150 or 300 dpi.")
+
+    results: list[Path] = []
+    doc = fitz.open(path)
+    try:
+        digits = len(str(doc.page_count))
+        for number, idx in enumerate(page_indices, start=1):
+            if progress:
+                progress(f"Page {number} of {len(page_indices)}")
+            page = doc[idx]
+            use_dpi = dpi
+            pixels = (page.rect.width * dpi / 72) * (page.rect.height * dpi / 72)
+            if pixels > _MAX_EXPORT_PIXELS:
+                use_dpi = max(36, int(dpi * (_MAX_EXPORT_PIXELS / pixels) ** 0.5))
+            pix = page.get_pixmap(dpi=use_dpi, alpha=False)
+            out = Path(out_dir) / f"{stem}_page{idx + 1:0{digits}d}.{fmt}"
+            if fmt == "jpg":
+                out.write_bytes(pix.tobytes("jpeg", jpg_quality=90))
+            else:
+                out.write_bytes(pix.tobytes("png"))
+            results.append(out)
+    finally:
+        doc.close()
+    return results

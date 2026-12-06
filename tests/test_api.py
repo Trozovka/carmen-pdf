@@ -317,7 +317,7 @@ def test_merge_output_always_goes_to_the_shared_output_folder(api, make_pdf, mon
     result = api.run_merge([upload_a, b])
 
     assert result["ok"] is True
-    shared_dir = fake_home / "Documents" / "Simple PDF Editor Output"
+    shared_dir = fake_home / "Documents" / "Kantan PDF Output"
     assert shared_dir.is_dir()
     assert Path(api.original_path).parent == shared_dir
 
@@ -692,7 +692,7 @@ def test_edit_save_writes_file_and_clears_dirty(api, make_pdf, monkeypatch, tmp_
 
     assert result["ok"] is True
     assert api.edit_dirty is False
-    saved_path = fake_home / "Documents" / "Simple PDF Editor Output" / "a.pdf"
+    saved_path = fake_home / "Documents" / "Kantan PDF Output" / "a.pdf"
     assert saved_path.is_file()
     assert api.original_path == str(saved_path)
 
@@ -716,5 +716,5 @@ def test_output_folder_is_resolved_via_output_paths_module(api, make_pdf, monkey
     result = api.run_rotate("", 90)
 
     assert result["ok"] is True
-    assert (fake_home / "Documents" / "Simple PDF Editor Output").is_dir()
-    assert Path(api.original_path).parent == fake_home / "Documents" / "Simple PDF Editor Output"
+    assert (fake_home / "Documents" / "Kantan PDF Output").is_dir()
+    assert Path(api.original_path).parent == fake_home / "Documents" / "Kantan PDF Output"

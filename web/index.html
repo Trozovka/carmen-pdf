@@ -1,57 +1,98 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="day">
 <head>
 <meta charset="utf-8">
-<title>Simple PDF Editor</title>
+<title>Kantan PDF</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 
 <header id="toolbar">
-  <div class="toolbar-brand">Simple PDF Editor</div>
+  <div class="toolbar-brand">Kantan PDF</div>
   <span id="current-file-name" class="current-file-name">No file open</span>
+  <button id="close-file-btn" class="bar-btn hidden" title="Close this PDF">Close file</button>
   <button id="plan-tag" class="plan-tag hidden" title="Licence"></button>
-  <button id="settings-btn" class="icon-btn" title="Settings" aria-label="Settings">&#9881;</button>
+  <button id="settings-btn" class="icon-btn" title="Settings" aria-label="Settings">
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
+      <path fill="currentColor" fill-rule="evenodd" d="M9.75 4.74 L10.27 1.95 L13.73 1.95 L14.25 4.74 L15.55 5.28 L17.89 3.67 L20.33 6.11 L18.72 8.45 L19.26 9.75 L22.05 10.27 L22.05 13.73 L19.26 14.25 L18.72 15.55 L20.33 17.89 L17.89 20.33 L15.55 18.72 L14.25 19.26 L13.73 22.05 L10.27 22.05 L9.75 19.26 L8.45 18.72 L6.11 20.33 L3.67 17.89 L5.28 15.55 L4.74 14.25 L1.95 13.73 L1.95 10.27 L4.74 9.75 L5.28 8.45 L3.67 6.11 L6.11 3.67 L8.45 5.28 Z M12 8.4 a3.6 3.6 0 1 0 0 7.2 a3.6 3.6 0 1 0 0 -7.2 Z"/>
+    </svg>
+  </button>
 </header>
 
-<nav id="tool-nav">
-  <button class="tool-btn" data-tool="merge">Merge</button>
-  <button class="tool-btn" data-tool="split">Split / Extract</button>
-  <button class="tool-btn" data-tool="reorder">Reorder</button>
-  <button class="tool-btn" data-tool="delete">Delete Pages</button>
-  <button class="tool-btn" data-tool="rotate">Rotate</button>
-  <button class="tool-btn" data-tool="compress">Compress</button>
-  <button class="tool-btn" data-tool="edit">Edit<span id="edit-pro-tag" class="pro-tag hidden">PRO</span></button>
-</nav>
-
 <div id="settings-menu" class="menu hidden">
+  <button data-item="howto">How to use</button>
+  <button data-item="preferences">Preferences</button>
   <button data-item="licence">Licence<small id="menu-licence-line"></small></button>
   <button data-item="updates">Check for updates<small id="menu-version-line"></small></button>
-  <button data-item="suggest">Suggest an improvement<small>Tell the author what to add or fix</small></button>
+  <button data-item="suggest">Suggest an improvement</button>
   <button data-item="about">About</button>
 </div>
 
 <div id="modal-root"></div>
 
-<main id="workspace">
-  <section class="tool-panel" id="panel-merge"></section>
-  <section class="tool-panel" id="panel-split"></section>
-  <section class="tool-panel" id="panel-reorder"></section>
-  <section class="tool-panel" id="panel-delete"></section>
-  <section class="tool-panel" id="panel-rotate"></section>
-  <section class="tool-panel" id="panel-compress"></section>
-  <section class="tool-panel" id="panel-edit"></section>
-</main>
+<div id="body-row">
+  <nav id="tool-nav" aria-label="Tools">
+    <button id="open-file-btn" class="primary-btn">Open PDF</button>
+
+    <button class="tool-btn" data-tool="home">Overview</button>
+
+    <div class="nav-title">Several files</div>
+    <button class="tool-btn" data-tool="merge">Merge PDFs</button>
+    <button class="tool-btn" data-tool="images">Images to PDF</button>
+
+    <div class="nav-title needs-doc-title">Pages of the open PDF</div>
+    <button class="tool-btn" data-tool="split">Split / Extract</button>
+    <button class="tool-btn" data-tool="reorder">Reorder</button>
+    <button class="tool-btn" data-tool="delete">Delete Pages</button>
+    <button class="tool-btn" data-tool="rotate">Rotate</button>
+
+    <div class="nav-title needs-doc-title">Change the page</div>
+    <button class="tool-btn" data-tool="edit">Edit<span class="pro-tag hidden">Pro</span></button>
+    <button class="tool-btn" data-tool="redact">Redact<span class="pro-tag hidden">Pro</span></button>
+
+    <div class="nav-title needs-doc-title">The whole file</div>
+    <button class="tool-btn" data-tool="compress">Compress</button>
+    <button class="tool-btn" data-tool="export">Pages to pictures</button>
+    <button class="tool-btn" data-tool="details">Document details</button>
+    <button class="tool-btn" data-tool="addpw">Add password</button>
+    <button class="tool-btn" data-tool="removepw">Remove password</button>
+
+    <p class="nav-note">Open a PDF to use the grey tools.</p>
+  </nav>
+
+  <div id="main-col">
+    <div id="next-line">
+      <span id="next-text"></span>
+      <button id="result-open-file" class="hidden">Open file</button>
+      <button id="result-open-folder" class="hidden">Open folder</button>
+    </div>
+    <main id="workspace">
+      <section class="tool-panel" id="panel-home"></section>
+      <section class="tool-panel" id="panel-merge"></section>
+      <section class="tool-panel" id="panel-images"></section>
+      <section class="tool-panel" id="panel-split"></section>
+      <section class="tool-panel" id="panel-reorder"></section>
+      <section class="tool-panel" id="panel-delete"></section>
+      <section class="tool-panel" id="panel-rotate"></section>
+      <section class="tool-panel" id="panel-compress"></section>
+      <section class="tool-panel" id="panel-edit"></section>
+      <section class="tool-panel" id="panel-export"></section>
+      <section class="tool-panel" id="panel-details"></section>
+      <section class="tool-panel" id="panel-addpw"></section>
+      <section class="tool-panel" id="panel-removepw"></section>
+    </main>
+  </div>
+</div>
 
 <div id="drop-overlay">
-  <div class="drop-overlay-message">Drop a PDF anywhere to open it</div>
+  <div class="drop-overlay-message">Drop a PDF to open it</div>
 </div>
 
 <div id="toast" class="toast hidden"></div>
 
 <!--
-  Shown by pure CSS from the instant the page renders -- no JS needed
-  for it to appear -- and blocks every click underneath it until
+  Shown by pure CSS from the instant the page renders (no JS needed
+  for it to appear) and blocks every click underneath it until
   app.js's init() finishes and explicitly hides it. Clicking on the
   toolbar/window before the app has actually finished starting up
   caused a hang requiring a restart; making it impossible to click
@@ -59,7 +100,7 @@
   underlying cause.
 -->
 <div id="startup-overlay">
-  <div class="startup-overlay-message">Starting Simple PDF Editor&hellip;</div>
+  <div class="startup-overlay-message">Starting Kantan PDF&hellip;</div>
 </div>
 
 <script src="vendor/fabric/fabric.min.js" defer></script>

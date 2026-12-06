@@ -45,6 +45,34 @@ class EditOpsError(Exception):
     """User-facing failure -- message is safe to show as-is."""
 
 
+def unwritable_chars(text: str) -> list[str]:
+    """Letters the built-in PDF fonts (Helvetica, Times, Courier) cannot
+    write. They only cover basic Latin and Western European letters;
+    anything else comes out as a dot or a question mark. Checked against
+    PyMuPDF: 32-126 and 161-255 (without the soft hyphen) read back the
+    same after insert_text."""
+    bad: list[str] = []
+    for ch in text:
+        cp = ord(ch)
+        if ch in "\n\r\t":
+            continue
+        if 32 <= cp <= 126 or (161 <= cp <= 255 and cp != 0xAD):
+            continue
+        if ch not in bad:
+            bad.append(ch)
+    return bad
+
+
+def _refuse_unwritable(text: str) -> None:
+    bad = unwritable_chars(text)
+    if bad:
+        sample = " ".join(bad[:8])
+        raise EditOpsError(
+            "The built-in font cannot write these letters: " + sample + " . "
+            "Nothing was changed. Only Latin letters (English and Western European) can be written."
+        )
+
+
 def _get_page(doc: fitz.Document, page_index: int) -> fitz.Page:
     if page_index < 0 or page_index >= doc.page_count:
         raise EditOpsError(f"Page {page_index + 1} doesn't exist in this document.")
@@ -65,6 +93,7 @@ def add_text(
 ) -> None:
     if not text.strip():
         raise EditOpsError("Enter some text first.")
+    _refuse_unwritable(text)
     page = _get_page(doc, page_index)
     fontname = resolve_font_name(font_family, bold, italic)
     # insert_text's y is the text BASELINE, not the top-left corner --
@@ -349,35 +378,63 @@ def add_image(
         raise EditOpsError(f"Could not place this image: {e}") from e
 
 
-def find_and_replace_all(doc: fitz.Document, search_term: str, replacement: str) -> int:
-    """Replaces every occurrence of search_term (case-insensitive) with
-    replacement across the whole document. Works span-by-span using the
-    same whiteout + reinsert technique as click-to-edit-text: a whole
-    matching span is redacted and rewritten with the replacement
-    applied, using that span's own font size/color (best-effort --
-    other text sharing the span keeps its position but not necessarily
-    pixel-identical kerning). Returns how many spans were changed."""
+def _find_plan(doc: fitz.Document, search_term: str, replacement: str | None) -> list[tuple[int, dict, str, int]]:
+    """Every span that holds the search term: (page index, span, new
+    text, number of matches in the span). Changes nothing."""
     if not search_term.strip():
         raise EditOpsError("Enter a word or phrase to search for.")
-
     pattern = re.compile(re.escape(search_term), re.IGNORECASE)
-    changed = 0
-
+    plan = []
     for page_index in range(doc.page_count):
-        spans = get_text_spans(doc, page_index)
-        page = doc[page_index]
-        for span in spans:
-            if not pattern.search(span["text"]):
+        for span in get_text_spans(doc, page_index):
+            found = len(pattern.findall(span["text"]))
+            if not found:
                 continue
-            new_text = pattern.sub(replacement, span["text"])
-            x0, y0, x1, y1 = span["bbox"]
-            page.add_redact_annot(fitz.Rect(x0, y0, x1, y1), fill=(1, 1, 1))
-            page.apply_redactions()
-            if new_text.strip():
-                color = span["color"].lstrip("#")
-                rgb = tuple(int(color[i : i + 2], 16) / 255 for i in (0, 2, 4))
-                page.insert_text(tuple(span["origin"]), new_text, fontsize=span["font_size"],
-                                  color=rgb, fontname=DEFAULT_FONT)
-            changed += 1
+            # A function as the replacement: the text is taken as typed.
+            # A plain string would let "\\1" or "\\g<0>" be read as a
+            # regular-expression group and fail or write the wrong text.
+            new_text = span["text"] if replacement is None else pattern.sub(lambda _m: replacement, span["text"])
+            plan.append((page_index, span, new_text, found))
+    return plan
 
-    return changed
+
+def count_matches(doc: fitz.Document, search_term: str) -> dict:
+    """How many times the search term is in the document, and on how
+    many pages. Changes nothing."""
+    plan = _find_plan(doc, search_term, None)
+    return {"matches": sum(p[3] for p in plan), "pages": len({p[0] for p in plan})}
+
+
+def check_replace(doc: fitz.Document, search_term: str, replacement: str) -> dict:
+    """Same as count_matches, and raises EditOpsError when the replace
+    would damage text (letters the built-in font cannot write)."""
+    plan = _find_plan(doc, search_term, replacement)
+    for _page_index, _span, new_text, _found in plan:
+        _refuse_unwritable(new_text)
+    return {"matches": sum(p[3] for p in plan), "pages": len({p[0] for p in plan})}
+
+
+def find_and_replace_all(doc: fitz.Document, search_term: str, replacement: str) -> int:
+    """Replaces every occurrence of search_term (case-insensitive) with
+    replacement across the whole document. A matching span is removed
+    and written again in the built-in Helvetica font, in the span's own
+    size and colour. Because the WHOLE span is written again, the check
+    for letters the font cannot write covers the whole span and runs for
+    every match before anything is changed: one bad span refuses the
+    whole job. Returns how many spans were changed."""
+    plan = _find_plan(doc, search_term, replacement)
+    for _page_index, _span, new_text, _found in plan:
+        _refuse_unwritable(new_text)
+
+    for page_index, span, new_text, _found in plan:
+        page = doc[page_index]
+        x0, y0, x1, y1 = span["bbox"]
+        page.add_redact_annot(fitz.Rect(x0, y0, x1, y1), fill=(1, 1, 1))
+        page.apply_redactions()
+        if new_text.strip():
+            color = span["color"].lstrip("#")
+            rgb = tuple(int(color[i : i + 2], 16) / 255 for i in (0, 2, 4))
+            page.insert_text(tuple(span["origin"]), new_text, fontsize=span["font_size"],
+                              color=rgb, fontname=DEFAULT_FONT)
+
+    return len(plan)

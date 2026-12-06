@@ -1,4 +1,4 @@
-"""Entry point for Simple PDF Editor."""
+"""Entry point for Kantan PDF."""
 import logging
 import mimetypes
 import os
@@ -9,6 +9,7 @@ from pathlib import Path
 import webview
 
 from app import license as license_mod
+from app import window_size
 from app.api import Api
 
 log = logging.getLogger(__name__)
@@ -49,14 +50,14 @@ def _warn_if_slow_to_load(loaded, timeout: float = 25.0) -> None:
         log_path = license_mod.app_data_dir() / "app.log"
         ctypes.windll.user32.MessageBoxW(
             0,
-            "Simple PDF Editor is taking much longer than expected to start.\n\n"
+            "Kantan PDF is taking much longer than expected to start.\n\n"
             "This usually means the Microsoft Edge WebView2 Runtime is missing "
             "or blocked on this computer.\n\n"
             "Try installing it from:\n"
             "https://developer.microsoft.com/microsoft-edge/webview2/\n\n"
             "If that doesn't fix it, send this log file to support:\n"
             f"{log_path}",
-            "Simple PDF Editor - Slow Startup",
+            "Kantan PDF - Slow Startup",
             0x30,  # MB_ICONWARNING
         )
     except Exception:
@@ -88,22 +89,42 @@ def _resource_path(*parts: str) -> Path:
     return base.joinpath(*parts)
 
 
-def _force_exit_soon() -> None:
+# How long a save or another job may still run after the window was
+# closed before the process is ended anyway.
+MAX_WAIT_FOR_RUNNING_JOB_SECONDS = 120.0
+
+
+def _exit_when_idle(api, grace: float = 4.0, max_wait: float = MAX_WAIT_FOR_RUNNING_JOB_SECONDS,
+                    exit_fn=os._exit) -> None:
+    """Ends the process `grace` seconds after the window closed, but not
+    in the middle of a job: a save that is still writing is given up to
+    `max_wait` seconds to finish first. Before 2.0.0 the process was
+    killed after 4 seconds no matter what, which could cut a save of a
+    large file in half."""
+    import time
+    time.sleep(grace)
+    if api._lock.acquire(timeout=max_wait):
+        api._lock.release()
+    else:
+        log.error("A job was still running %ss after the window closed -- ending anyway.", max_wait)
+    exit_fn(0)
+
+
+def _force_exit_soon(api) -> None:
     # Safety net for a hung close: if something (a stalled WebView2/.NET
     # control, a non-daemon thread) prevents the process from exiting
     # normally once the window is closing, guarantee it dies anyway
     # rather than sitting there as "Not Responding". Harmless in the
     # normal case -- the process exits on its own well before this fires.
-    timer = threading.Timer(4.0, lambda: os._exit(0))
-    timer.daemon = True
-    timer.start()
+    threading.Thread(target=_exit_when_idle, args=(api,), daemon=True).start()
 
 
 def _dev_show(window) -> None:
     """For the author's own screen pictures only: with the variable
-    SIMPLE_PDF_EDITOR_SHOW set (a tool name, or menu / licence / suggest /
-    about) the app opens straight on that screen. Unset = nothing happens."""
-    what = os.environ.get("SIMPLE_PDF_EDITOR_SHOW", "").strip().lower()
+    KANTAN_PDF_SHOW set (a tool name, or menu / howto / preferences /
+    licence / suggest / about) the app opens straight on that screen.
+    Unset = nothing happens."""
+    what = os.environ.get("KANTAN_PDF_SHOW", "").strip().lower()
     if not what.isalpha():
         return
 
@@ -112,7 +133,7 @@ def _dev_show(window) -> None:
         time.sleep(4)
         if what == "menu":
             js = "document.getElementById('settings-btn').click()"
-        elif what in ("licence", "suggest", "about"):
+        elif what in ("howto", "preferences", "licence", "suggest", "about"):
             js = f"document.querySelector('#settings-menu button[data-item={what}]').click()"
         else:
             js = f"document.querySelector('.tool-btn[data-tool={what}]').click()"
@@ -126,23 +147,25 @@ def _dev_show(window) -> None:
 
 def main():
     _setup_logging()
-    log.info("Starting Simple PDF Editor %s", getattr(sys, "frozen", False) and "(frozen)" or "(dev)")
+    log.info("Starting Kantan PDF %s", getattr(sys, "frozen", False) and "(frozen)" or "(dev)")
 
     api = Api()
     # Free and Pro are one program: it always opens. The licence key is
     # entered inside the app (Settings > Licence), never at the door.
     log.info("licence status = %s", license_mod.status())
 
+    window_width, window_height = window_size.initial_size()
+    log.info("window size = %s x %s", window_width, window_height)
     main_window = webview.create_window(
-        "Simple PDF Editor",
+        "Kantan PDF",
         str(_resource_path("web", "index.html")),
         js_api=api,
-        width=1200,
-        height=800,
-        min_size=(900, 600),
+        width=window_width,
+        height=window_height,
+        min_size=window_size.MIN_SIZE,
     )
     api.set_window(main_window)
-    main_window.events.closing += _force_exit_soon
+    main_window.events.closing += lambda: _force_exit_soon(api)
 
     main_window.events.loaded += lambda: log.info("Main window loaded")
     # pywebview's own Event already exposes .wait()/.is_set() -- reuse it
@@ -157,6 +180,9 @@ def main():
     log.info("Calling webview.start()")
     webview.start()
     log.info("webview.start() returned -- shutting down")
+    # Not in the middle of a job: wait for a running save first.
+    if api._lock.acquire(timeout=MAX_WAIT_FOR_RUNNING_JOB_SECONDS):
+        api._lock.release()
     api.shutdown()
 
 

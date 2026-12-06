@@ -1,13 +1,13 @@
-import { emptyStateHtml, isDocumentLoaded, setStatus } from '../tool-helpers.js';
+import { emptyStateHtml, finishJob, isDocumentLoaded, runJob } from '../tool-helpers.js';
 
 let panelRef = null;
 
 function template() {
   return `
     <div class="panel-heading">Delete Pages</div>
-    <div class="panel-hint">Choose which pages to remove from the current document.</div>
+    <div class="panel-hint">Takes pages out of the PDF. The result is a new file.</div>
     <div class="panel-controls">
-      <label for="delete-pages">Pages to delete (e.g. 1,3,5-8):</label>
+      <label for="delete-pages">Pages to delete</label>
       <input type="text" id="delete-pages" placeholder="1,3,5-8">
       <button id="delete-run-btn" class="primary-btn">Delete Pages</button>
     </div>
@@ -19,7 +19,7 @@ function template() {
 async function render(panelEl) {
   panelRef = panelEl;
   if (!(await isDocumentLoaded())) {
-    panelEl.innerHTML = emptyStateHtml('No PDF loaded yet for Delete Pages.');
+    panelEl.innerHTML = emptyStateHtml();
     return;
   }
   panelEl.innerHTML = template();
@@ -29,25 +29,13 @@ async function render(panelEl) {
 }
 
 async function runDelete() {
-  const statusEl = panelRef.querySelector('#delete-status');
+  const status = () => panelRef.querySelector('#delete-status');
   const runBtn = panelRef.querySelector('#delete-run-btn');
   const pageSpec = panelRef.querySelector('#delete-pages').value;
-
   runBtn.disabled = true;
-  setStatus(statusEl, 'Deleting...');
-
-  const result = await window.pywebview.api.run_delete(pageSpec);
+  const result = await runJob(status(), 'Deleting', () => window.pywebview.api.run_delete(pageSpec));
   runBtn.disabled = false;
-
-  if (!result.ok) {
-    setStatus(statusEl, result.error, true);
-    return;
-  }
-  // notifyDocumentChanged() rebuilds this panel (its onDocumentChanged is
-  // this same render()), which would wipe a status set beforehand -- so
-  // rebuild first, then set the message on the fresh element.
-  await window.notifyDocumentChanged();
-  setStatus(panelRef.querySelector('#delete-status'), result.message);
+  await finishJob(result, status);
 }
 
 export function init(registerTool) {

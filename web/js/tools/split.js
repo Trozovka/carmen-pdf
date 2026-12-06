@@ -1,17 +1,17 @@
-import { emptyStateHtml, isDocumentLoaded, setStatus } from '../tool-helpers.js';
+import { emptyStateHtml, finishJob, isDocumentLoaded, runJob } from '../tool-helpers.js';
 
 let panelRef = null;
 
 function template() {
   return `
     <div class="panel-heading">Split / Extract</div>
-    <div class="panel-hint">Pull specific pages out of the current document.</div>
+    <div class="panel-hint">Takes pages out of the PDF into new files. The open PDF keeps all its pages.</div>
     <div class="panel-controls">
-      <label><input type="radio" name="split-mode" value="extract" checked> Extract into one new PDF</label>
-      <label><input type="radio" name="split-mode" value="split"> Split into separate files (one per comma group)</label>
+      <label><input type="radio" name="split-mode" value="extract" checked> One new PDF with these pages</label>
+      <label><input type="radio" name="split-mode" value="split"> Several PDFs, one for each part between commas</label>
     </div>
     <div class="panel-controls">
-      <label for="split-pages">Pages (e.g. 1,3,5-8):</label>
+      <label for="split-pages">Pages</label>
       <input type="text" id="split-pages" placeholder="1,3,5-8">
       <button id="split-run-btn" class="primary-btn">Extract Pages</button>
     </div>
@@ -23,7 +23,7 @@ function template() {
 async function render(panelEl) {
   panelRef = panelEl;
   if (!(await isDocumentLoaded())) {
-    panelEl.innerHTML = emptyStateHtml('No PDF loaded yet for Split / Extract.');
+    panelEl.innerHTML = emptyStateHtml();
     return;
   }
 
@@ -31,13 +31,11 @@ async function render(panelEl) {
   const { renderPageThumbnails } = await import('../pdf-view.js');
   await renderPageThumbnails(panelEl.querySelector('#split-preview'));
 
-  const runBtn = panelEl.querySelector('#split-run-btn');
   panelEl.querySelectorAll('input[name="split-mode"]').forEach((radio) => {
     radio.addEventListener('change', updateButtonLabel);
   });
   updateButtonLabel();
-
-  runBtn.addEventListener('click', runSplit);
+  panelEl.querySelector('#split-run-btn').addEventListener('click', runSplit);
 }
 
 function updateButtonLabel() {
@@ -47,30 +45,16 @@ function updateButtonLabel() {
 }
 
 async function runSplit() {
-  const statusEl = panelRef.querySelector('#split-status');
+  const status = () => panelRef.querySelector('#split-status');
   const runBtn = panelRef.querySelector('#split-run-btn');
   const mode = panelRef.querySelector('input[name="split-mode"]:checked').value;
   const pageSpec = panelRef.querySelector('#split-pages').value;
 
   runBtn.disabled = true;
-  setStatus(statusEl, 'Working...');
-
-  const result = await window.pywebview.api.run_split(mode, pageSpec);
+  const result = await runJob(status(), 'Working', () => window.pywebview.api.run_split(mode, pageSpec));
   runBtn.disabled = false;
-
-  if (!result.ok) {
-    setStatus(statusEl, result.error, true);
-    return;
-  }
-  if (mode === 'extract') {
-    // notifyDocumentChanged() rebuilds this panel (its onDocumentChanged
-    // is this same render()), which would wipe a status message set
-    // beforehand -- so rebuild first, then set the message on the fresh element.
-    await window.notifyDocumentChanged();
-    setStatus(panelRef.querySelector('#split-status'), result.message);
-  } else {
-    setStatus(statusEl, result.message);
-  }
+  // Extract makes its result the open PDF; Split into files does not.
+  await finishJob(result, status, { changedDocument: mode === 'extract' });
 }
 
 export function init(registerTool) {

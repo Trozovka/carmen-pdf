@@ -65,7 +65,7 @@ def test_activate_first_use_saves_local_record():
 
 def test_activate_already_used_elsewhere_is_refused():
     with patch.object(license_mod.requests, "post", return_value=_fake_response({"success": True, "uses": 2})):
-        with pytest.raises(license_mod.LicenseError, match="already active on another device"):
+        with pytest.raises(license_mod.LicenseError, match="already active on another computer"):
             license_mod.activate("FAKE-LICENSE-KEY-USED")
 
     assert license_mod.has_valid_local_activation() is False
@@ -168,7 +168,7 @@ def test_owner_override_key_is_exact_match_only(monkeypatch):
 #      stick and run it on another PC. That PC's own %APPDATA% has no
 #      activation.json at all, since that file was never part of the
 #      install folder in the first place.
-#   2. Copy the app AND the %APPDATA%\SimplePdfEditor\activation.json
+#   2. Copy the app AND the %APPDATA%\KantanPDF\activation.json
 #      file, trying to bring the "this device is activated" record along.
 #      This still fails, because has_valid_local_activation() recomputes
 #      the fingerprint fresh from the machine it's actually running on —
@@ -219,7 +219,7 @@ def test_copying_app_and_activation_file_to_new_machine_still_fails(monkeypatch)
     # key, Gumroad's own uses-count (already incremented to 2 by machine
     # A's earlier activation call) correctly refuses it.
     with patch.object(license_mod.requests, "post", return_value=_fake_response({"success": True, "uses": 2})):
-        with pytest.raises(license_mod.LicenseError, match="already active on another device"):
+        with pytest.raises(license_mod.LicenseError, match="already active on another computer"):
             license_mod.activate("FAKE-LICENSE-KEY-MACHINE-A2")
     assert license_mod.has_valid_local_activation() is False
 
