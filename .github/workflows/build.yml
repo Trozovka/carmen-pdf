@@ -70,7 +70,7 @@ jobs:
           # DLL never gets bundled, and the app crashes on launch with
           # "Failed to resolve Python.Runtime.Loader.Initialize from
           # .../pythonnet/runtime/Python.Runtime.dll".
-          pyinstaller --onedir --noconsole --name "KantanPDF" `
+          pyinstaller --onedir --noconsole --name "CarmenPDF" `
             --icon assets\app.ico `
             --version-file version_info.txt `
             --collect-all pikepdf `
@@ -91,7 +91,7 @@ jobs:
         # captures either way.
         shell: pwsh
         run: |
-          $exePath = "dist/KantanPDF/KantanPDF.exe"
+          $exePath = "dist/CarmenPDF/CarmenPDF.exe"
           $proc = Start-Process -FilePath $exePath -PassThru `
             -RedirectStandardOutput "smoke_stdout.log" -RedirectStandardError "smoke_stderr.log"
           Start-Sleep -Seconds 10
@@ -144,6 +144,6 @@ jobs:
           name: Latest build
           body: |
             Automatically built from the latest push to `main`.
-            Download and run `KantanPDFSetup.exe` to install.
+            Download and run `CarmenPDFSetup.exe` to install.
           make_latest: true
-          files: installer_output/KantanPDFSetup.exe
+          files: installer_output/CarmenPDFSetup.exe

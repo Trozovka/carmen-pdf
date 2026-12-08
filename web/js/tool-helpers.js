@@ -76,3 +76,60 @@ export async function finishJob(result, getStatusEl, { changedDocument = true } 
   window.showResult(result);
   return true;
 }
+
+// A small "how it will look" picture for tools that write on pages.
+// `call()` asks the backend for one page as PNG; a newer request makes
+// an older answer that comes late be dropped.
+export function createPreview(boxEl) {
+  let latest = 0;
+  let timer = null;
+  const show = async (call) => {
+    const mine = ++latest;
+    let r;
+    try {
+      r = await call();
+    } catch {
+      r = { ok: false, error: 'The preview could not be made.' };
+    }
+    if (mine !== latest || !boxEl.isConnected) return;
+    if (!r || !r.ok) {
+      boxEl.innerHTML = `<div class="preview-note">${escapeHtml((r && r.error) || 'The preview could not be made.')}</div>`;
+      return;
+    }
+    boxEl.innerHTML = `<div class="preview-caption">Preview of page ${r.page + 1}</div>`
+      + `<img class="preview-page" alt="Preview of page ${r.page + 1}" src="data:image/png;base64,${r.data}">`;
+  };
+  return {
+    // waits a moment, so typing does not ask for a picture at every key
+    soon(call, delay = 350) {
+      clearTimeout(timer);
+      timer = setTimeout(() => show(call), delay);
+    },
+    clear(note = '') {
+      clearTimeout(timer);
+      latest += 1;
+      boxEl.innerHTML = note ? `<div class="preview-note">${escapeHtml(note)}</div>` : '';
+    },
+  };
+}
+
+// The panel a Pro tool shows when the trial is over. `points` is a list
+// of plain lines. Wires the two buttons itself.
+export function showProPanel(panelEl, status, title, points, showLicence) {
+  panelEl.innerHTML = `
+    <div class="pro-panel">
+      <h2>${escapeHtml(title)}</h2>
+      <p>The ${Number(status.trial_days) || 30}-day free trial on this computer has ended. All the other tools stay free.</p>
+      <ul>${points.map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>
+      <p><strong>${escapeHtml(status.price || '')}.</strong> No subscription.</p>
+      <div class="panel-controls">
+        <button id="pro-buy-btn" class="primary-btn">Buy Pro</button>
+        <button id="pro-key-btn">I have a licence key</button>
+      </div>
+    </div>`;
+  panelEl.querySelector('#pro-buy-btn').addEventListener('click', async () => {
+    const r = await window.pywebview.api.open_external_url(status.buy_url);
+    if (!r.ok) window.showToast(r.error, true);
+  });
+  panelEl.querySelector('#pro-key-btn').addEventListener('click', showLicence);
+}

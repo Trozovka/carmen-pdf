@@ -1,6 +1,6 @@
 """
-Preferences: where results are saved, the default compress preset and the
-Day / Night look. One small JSON file in the app's settings folder (the
+Preferences: where results are saved and the default compress preset.
+One small JSON file in the app's settings folder (the
 same folder as the licence file). A missing or damaged file gives the
 defaults; a wrong value is replaced by its default.
 """
@@ -8,22 +8,19 @@ import json
 
 from app import license as license_mod
 
-SETTINGS_FILENAME = "settings.json"
+SETTINGS_FILENAME = license_mod.SETTINGS_FILENAME
 
 OUTPUT_MODES = ("app_folder", "beside_source", "ask")
 COMPRESS_PRESETS = ("standard", "strong")
-THEMES = ("day", "night")
 
 DEFAULTS = {
     "output_mode": "app_folder",
     "compress_preset": "standard",
-    "theme": "day",
 }
 
 _ALLOWED = {
     "output_mode": OUTPUT_MODES,
     "compress_preset": COMPRESS_PRESETS,
-    "theme": THEMES,
 }
 
 

@@ -22,11 +22,11 @@ import os
 import uuid
 from pathlib import Path
 
-OUTPUT_FOLDER_NAME = "Kantan PDF Output"
-# The folder Simple PDF Editor 1.x made. When it is already there the app
-# keeps using it, so a user who upgrades finds old and new results in one
-# place.
-OLD_OUTPUT_FOLDER_NAME = "Simple PDF Editor Output"
+OUTPUT_FOLDER_NAME = "Carmen PDF Output"
+# The folders the program made under its older names (Kantan PDF 2.0,
+# Simple PDF Editor 1.x). When one is already there the app keeps using
+# it, so a user who upgrades finds old and new results in one place.
+OLD_OUTPUT_FOLDER_NAMES = ("Kantan PDF Output", "Simple PDF Editor Output")
 
 _FOLDERID_DOCUMENTS = "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"
 
@@ -60,14 +60,28 @@ def _known_documents_folder() -> Path | None:
         return None
 
 
+# For the author's own checks of the packed program only: with this
+# variable set to a folder that is there, that folder is used in place of
+# Documents, so a test run never writes into the real Documents folder.
+DOCUMENTS_OVERRIDE_VARIABLE = "CARMEN_PDF_DOCUMENTS"
+
+
+def _documents_folder() -> Path:
+    override = os.environ.get(DOCUMENTS_OVERRIDE_VARIABLE, "").strip()
+    if override and os.path.isdir(override):
+        return Path(override)
+    return _known_documents_folder() or (Path.home() / "Documents")
+
+
 def get_output_dir() -> Path:
     """Creates (if missing) and returns the one shared output folder
     every tool writes into."""
-    base = _known_documents_folder() or (Path.home() / "Documents")
-    old_dir = base / OLD_OUTPUT_FOLDER_NAME
-    if old_dir.is_dir() and not (base / OUTPUT_FOLDER_NAME).is_dir():
-        return old_dir
+    base = _documents_folder()
     out_dir = base / OUTPUT_FOLDER_NAME
+    if not out_dir.is_dir():
+        for old_name in OLD_OUTPUT_FOLDER_NAMES:
+            if (base / old_name).is_dir():
+                return base / old_name
     out_dir.mkdir(parents=True, exist_ok=True)
     return out_dir
 

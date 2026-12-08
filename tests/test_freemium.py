@@ -101,15 +101,15 @@ def test_free_version_keeps_the_everyday_tools(monkeypatch, make_pdf):
 def test_status_for_the_screen_has_price_and_link():
     st = Api().get_licence_status()
     assert st["plan"] == "trial" and st["trial_days_left"] == 30
-    assert st["price"] == "USD 10, one payment"
-    assert st["buy_url"].startswith("https://trozovka.gumroad.com/l/")
+    assert st["price"] == "USD 12, one payment"
+    assert st["buy_url"] == "https://captainmunar.com/carmen/#buy"
 
 
 def test_activate_licence_reports_a_bad_key_plainly(monkeypatch):
     def refuse(key):
-        raise license_mod.LicenseError("That license key isn't valid.")
+        raise license_mod.LicenseError("This key is not valid. Check it and try again.")
     monkeypatch.setattr(license_mod, "activate", refuse)
-    assert Api().activate_licence("x") == {"ok": False, "error": "That license key isn't valid."}
+    assert Api().activate_licence("x") == {"ok": False, "error": "This key is not valid. Check it and try again."}
 
 
 def test_suggestion_opens_a_mail_to_the_public_address(monkeypatch):
@@ -119,7 +119,7 @@ def test_suggestion_opens_a_mail_to_the_public_address(monkeypatch):
     api = Api()
     assert api.open_suggestion_mail("  ")["ok"] is False and not opened
     assert api.open_suggestion_mail("Please add page numbers & stamps")["ok"]
-    assert opened[0].startswith("mailto:hello@captainmunar.com?subject=Kantan%20PDF%20suggestion")
+    assert opened[0].startswith("mailto:hello@captainmunar.com?subject=Carmen%20PDF%20suggestion")
     assert "page%20numbers%20%26%20stamps" in opened[0]
 
 

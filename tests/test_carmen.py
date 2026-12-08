@@ -1,4 +1,4 @@
-"""Kantan PDF 2.0.0: the rename keeps old installs working, preferences,
+"""Carmen PDF 2.1.0: the rename keeps old installs working, preferences,
 passwords, Redact, and the small tools. Temporary folders only."""
 import base64
 import json
@@ -46,31 +46,43 @@ def _protected_pdf(folder, password="s3cret", name="locked.pdf"):
 # --- name and version --------------------------------------------------------
 
 def test_name_and_version():
-    assert APP_NAME == "Kantan PDF"
-    assert APP_VERSION == "2.0.0"
+    assert APP_NAME == "Carmen PDF"
+    assert APP_VERSION == "2.1.0"
 
 
 def test_version_is_the_same_in_every_file():
     root = Path(__file__).resolve().parent.parent
-    assert "AppVersion=2.0.0" in (root / "installer.iss").read_text()
+    assert "AppVersion=2.1.0" in (root / "installer.iss").read_text()
+    assert "VersionInfoVersion=2.1.0.0" in (root / "installer.iss").read_text()
     info = (root / "version_info.txt").read_text()
-    assert "filevers=(2, 0, 0, 0)" in info and "u'ProductVersion', u'2.0.0.0'" in info
+    assert "filevers=(2, 1, 0, 0)" in info and "u'ProductVersion', u'2.1.0.0'" in info
+    assert "prodvers=(2, 1, 0, 0)" in info and "u'FileVersion', u'2.1.0.0'" in info
 
 
 def test_installer_keeps_the_app_id_and_removes_the_old_program():
     text = (Path(__file__).resolve().parent.parent / "installer.iss").read_text()
     assert "AppId={{2F1E7E2A-6C6B-4B0A-9B2C-9C6E2E9F6B10}}" in text
-    assert "AppName=Kantan PDF" in text
+    assert "AppName=Carmen PDF" in text
+    assert r"DefaultDirName={autopf}\Carmen PDF" in text
+    assert "OutputBaseFilename=CarmenPDFSetup" in text
+    assert r"SetupIconFile=assets\app.ico" in text
     delete_section = text.split("[InstallDelete]")[1].split("\n[")[0]
-    assert r"{app}\SimplePdfEditor.exe" in delete_section
-    assert "Simple PDF Editor.lnk" in delete_section
+    for old in (r"{app}\SimplePdfEditor.exe", r"{app}\KantanPDF.exe", "Simple PDF Editor.lnk", "Kantan PDF.lnk",
+                r"{commonprograms}\Kantan PDF", r"{commonprograms}\Simple PDF Editor"):
+        assert old in delete_section, old
+    # the new program is never in the delete list
+    assert "Carmen" not in delete_section
+    icons = text.split("[Icons]")[1].split("\n[")[0]
+    assert r'Name: "{group}\Carmen PDF"; Filename: "{app}\CarmenPDF.exe"' in icons
+    assert r'Name: "{autodesktop}\Carmen PDF"; Filename: "{app}\CarmenPDF.exe"' in icons
+    assert "Kantan" not in icons and "Simple" not in icons
     assert "LICENSE" in text and "THIRD-PARTY-NOTICES.md" in text
 
 
 # --- settings folder: copied once from the old one ---------------------------
 
 def test_old_licence_and_trial_are_copied_once(tmp_path):
-    old, new = tmp_path / "SimplePdfEditor", tmp_path / "KantanPDF"
+    old, new = tmp_path / "SimplePdfEditor", tmp_path / "CarmenPDF"
     old.mkdir()
     new.mkdir()
     (old / "activation.json").write_text('{"license_key": "K", "fingerprint": "F"}')
@@ -88,7 +100,7 @@ def test_old_licence_and_trial_are_copied_once(tmp_path):
 
 
 def test_copy_runs_only_once(tmp_path):
-    old, new = tmp_path / "SimplePdfEditor", tmp_path / "KantanPDF"
+    old, new = tmp_path / "SimplePdfEditor", tmp_path / "CarmenPDF"
     old.mkdir()
     new.mkdir()
     (old / "trial.json").write_text('{"started": 1.0}')
@@ -103,7 +115,7 @@ def test_copy_runs_only_once(tmp_path):
 
 
 def test_copy_never_overwrites_a_newer_file(tmp_path):
-    old, new = tmp_path / "SimplePdfEditor", tmp_path / "KantanPDF"
+    old, new = tmp_path / "SimplePdfEditor", tmp_path / "CarmenPDF"
     old.mkdir()
     new.mkdir()
     (old / "activation.json").write_text("old")
@@ -113,15 +125,65 @@ def test_copy_never_overwrites_a_newer_file(tmp_path):
 
 
 def test_fresh_install_with_no_old_folder(tmp_path):
-    new = tmp_path / "KantanPDF"
+    new = tmp_path / "CarmenPDF"
     new.mkdir()
     assert license_mod.migrate_old_app_data(tmp_path / "SimplePdfEditor", new) == []
     assert (new / license_mod.MIGRATED_MARKER).exists()
 
 
-def test_app_data_dir_carries_the_old_activation_over(tmp_path, monkeypatch):
+def test_kantan_settings_are_copied_with_the_preferences(tmp_path):
+    kantan, simple, new = tmp_path / "KantanPDF", tmp_path / "SimplePdfEditor", tmp_path / "CarmenPDF"
+    for d in (kantan, simple, new):
+        d.mkdir()
+    (kantan / "activation.json").write_text('{"license_key": "K2", "fingerprint": "F"}')
+    (kantan / "trial.json").write_text('{"started": 200.0}')
+    (kantan / "settings.json").write_text('{"output_mode": "ask", "theme": "night"}')
+    (kantan / "migrated-from-simple-pdf-editor.txt").write_text("x")
+    (simple / "activation.json").write_text('{"license_key": "K1", "fingerprint": "F"}')
+    (simple / "trial.json").write_text('{"started": 100.0}')
+    before = {p: p.read_bytes() for d in (kantan, simple) for p in d.iterdir()}
+
+    copied = license_mod.migrate_old_app_data([kantan, simple], new)
+
+    assert sorted(copied) == ["activation.json", "settings.json", "trial.json"]
+    # the Kantan folder is the newer one: its files win
+    assert json.loads((new / "activation.json").read_text())["license_key"] == "K2"
+    assert json.loads((new / "trial.json").read_text()) == {"started": 200.0}
+    assert json.loads((new / "settings.json").read_text())["output_mode"] == "ask"
+    assert sorted(p.name for p in new.iterdir()) == sorted(
+        ["activation.json", "settings.json", "trial.json", license_mod.MIGRATED_MARKER])
+    # both old folders are left exactly as they were
+    assert {p: p.read_bytes() for d in (kantan, simple) for p in d.iterdir()} == before
+
+
+def test_a_file_missing_in_the_kantan_folder_comes_from_the_simple_folder(tmp_path):
+    kantan, simple, new = tmp_path / "KantanPDF", tmp_path / "SimplePdfEditor", tmp_path / "CarmenPDF"
+    for d in (kantan, simple, new):
+        d.mkdir()
+    (kantan / "trial.json").write_text('{"started": 200.0}')
+    (simple / "activation.json").write_text('{"license_key": "K1", "fingerprint": "F"}')
+    copied = license_mod.migrate_old_app_data([kantan, simple], new)
+    assert sorted(copied) == ["activation.json", "trial.json"]
+    assert json.loads((new / "trial.json").read_text()) == {"started": 200.0}
+
+
+def test_only_the_simple_folder_is_there(tmp_path):
+    simple, new = tmp_path / "SimplePdfEditor", tmp_path / "CarmenPDF"
+    simple.mkdir()
+    new.mkdir()
+    (simple / "activation.json").write_text('{"license_key": "K1", "fingerprint": "F"}')
+    assert license_mod.migrate_old_app_data([tmp_path / "KantanPDF", simple], new) == ["activation.json"]
+
+
+def test_old_folder_names_are_the_real_ones():
+    assert license_mod.APP_DATA_FOLDER_NAME == "CarmenPDF"
+    assert license_mod.OLD_APP_DATA_FOLDER_NAMES == ("KantanPDF", "SimplePdfEditor")
+
+
+@pytest.mark.parametrize("old_name", ["KantanPDF", "SimplePdfEditor"])
+def test_app_data_dir_carries_the_old_activation_over(tmp_path, monkeypatch, old_name):
     fake_home = tmp_path / "home"
-    old = fake_home / ".config" / "SimplePdfEditor"
+    old = fake_home / ".config" / old_name
     old.mkdir(parents=True)
     # the name first: the fingerprint is worked out differently on Windows
     monkeypatch.setattr(license_mod.os, "name", "posix")
@@ -133,7 +195,7 @@ def test_app_data_dir_carries_the_old_activation_over(tmp_path, monkeypatch):
 
     d = license_mod.app_data_dir()
 
-    assert d == fake_home / ".config" / "KantanPDF"
+    assert d == fake_home / ".config" / "CarmenPDF"
     assert license_mod.has_valid_local_activation() is True
     assert license_mod.status()["plan"] == "pro"
     assert (old / "activation.json").exists()
@@ -143,9 +205,10 @@ _REAL_APP_DATA_DIR = license_mod.app_data_dir
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the Windows settings folder")
-def test_app_data_dir_carries_the_old_activation_over_on_windows(tmp_path, monkeypatch):
+@pytest.mark.parametrize("old_name", ["KantanPDF", "SimplePdfEditor"])
+def test_app_data_dir_carries_the_old_activation_over_on_windows(tmp_path, monkeypatch, old_name):
     appdata = tmp_path / "AppData" / "Roaming"
-    old = appdata / "SimplePdfEditor"
+    old = appdata / old_name
     old.mkdir(parents=True)
     fingerprint = license_mod.get_machine_fingerprint()
     (old / "activation.json").write_text(json.dumps({"license_key": "K", "fingerprint": fingerprint}))
@@ -154,7 +217,7 @@ def test_app_data_dir_carries_the_old_activation_over_on_windows(tmp_path, monke
 
     d = license_mod.app_data_dir()
 
-    assert d == appdata / "KantanPDF"
+    assert d == appdata / "CarmenPDF"
     assert license_mod.has_valid_local_activation() is True
     # the old folder is left as it was
     assert (old / "activation.json").is_file()
@@ -163,7 +226,16 @@ def test_app_data_dir_carries_the_old_activation_over_on_windows(tmp_path, monke
 def test_owner_key_is_read_from_either_variable(monkeypatch):
     monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY", "")
     monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY_KANTAN", "kantan-owner-key")
+    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY_CARMEN", "")
     license_mod.activate("kantan-owner-key")
+    assert license_mod.has_valid_local_activation()
+
+
+def test_owner_key_under_the_newest_name(monkeypatch):
+    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY", "")
+    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY_KANTAN", "")
+    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY_CARMEN", "carmen-owner-key")
+    license_mod.activate("carmen-owner-key")
     assert license_mod.has_valid_local_activation()
 
 
@@ -171,6 +243,7 @@ def test_owner_key_variables_are_the_documented_ones():
     source = Path(license_mod.__file__).read_text()
     assert 'os.environ.get("SPE_OWNER_KEY", "")' in source
     assert 'os.environ.get("KANTAN_OWNER_KEY", "")' in source
+    assert 'os.environ.get("CARMEN_OWNER_KEY", "")' in source
     # The licence itself is not touched in this version.
     assert license_mod.GUMROAD_PRODUCT_ID == "axdBgHZYRxhe_DwQrVCwog=="
     assert license_mod.GUMROAD_VERIFY_URL == "https://api.gumroad.com/v2/licenses/verify"
@@ -182,16 +255,46 @@ def test_new_install_uses_the_new_output_folder(tmp_path, monkeypatch):
     home = tmp_path / "h"
     home.mkdir()
     monkeypatch.setattr(output_paths.Path, "home", lambda: home)
-    assert output_paths.get_output_dir() == home / "Documents" / "Kantan PDF Output"
+    assert output_paths.get_output_dir() == home / "Documents" / "Carmen PDF Output"
 
 
-def test_existing_old_output_folder_stays_in_use(tmp_path, monkeypatch):
+@pytest.mark.parametrize("old_name", ["Kantan PDF Output", "Simple PDF Editor Output"])
+def test_existing_old_output_folder_stays_in_use(tmp_path, monkeypatch, old_name):
     home = tmp_path / "h"
-    old = home / "Documents" / "Simple PDF Editor Output"
+    old = home / "Documents" / old_name
     old.mkdir(parents=True)
     monkeypatch.setattr(output_paths.Path, "home", lambda: home)
     assert output_paths.get_output_dir() == old
-    assert not (home / "Documents" / "Kantan PDF Output").exists()
+    assert not (home / "Documents" / "Carmen PDF Output").exists()
+
+
+def test_with_both_old_output_folders_the_newer_one_is_used(tmp_path, monkeypatch):
+    home = tmp_path / "h"
+    for name in ("Kantan PDF Output", "Simple PDF Editor Output"):
+        (home / "Documents" / name).mkdir(parents=True)
+    monkeypatch.setattr(output_paths.Path, "home", lambda: home)
+    assert output_paths.get_output_dir() == home / "Documents" / "Kantan PDF Output"
+
+
+def test_a_carmen_output_folder_wins_over_the_old_ones(tmp_path, monkeypatch):
+    home = tmp_path / "h"
+    for name in ("Carmen PDF Output", "Kantan PDF Output"):
+        (home / "Documents" / name).mkdir(parents=True)
+    monkeypatch.setattr(output_paths.Path, "home", lambda: home)
+    assert output_paths.get_output_dir() == home / "Documents" / "Carmen PDF Output"
+
+
+def test_documents_folder_can_be_swapped_for_a_check_of_the_packed_program(tmp_path, monkeypatch):
+    stand_in = tmp_path / "stand-in documents"
+    stand_in.mkdir()
+    monkeypatch.setenv(output_paths.DOCUMENTS_OVERRIDE_VARIABLE, str(stand_in))
+    assert output_paths.get_output_dir() == stand_in / "Carmen PDF Output"
+    # a folder that is not there is not made and not used
+    monkeypatch.setenv(output_paths.DOCUMENTS_OVERRIDE_VARIABLE, str(tmp_path / "missing"))
+    assert output_paths.get_output_dir().parent.name == "Documents"
+    assert not (tmp_path / "missing").exists()
+    monkeypatch.delenv(output_paths.DOCUMENTS_OVERRIDE_VARIABLE)
+    assert output_paths.get_output_dir().parent.name == "Documents"
 
 
 def _manifest_response(data):
@@ -202,10 +305,19 @@ def _manifest_response(data):
 
 
 def test_update_check_reads_the_new_key(monkeypatch):
-    data = {"kantan-pdf": {"version": "2.1.0", "url": "https://example.com/new"},
+    data = {"carmen-pdf": {"version": "2.1.0", "url": "https://example.com/new"},
+            "kantan-pdf": {"version": "2.0.0", "url": "https://example.com/kantan"},
             "simple-pdf-editor": {"version": "1.1.0", "url": "https://example.com/old"}}
     monkeypatch.setattr(update_check.requests, "get", lambda *a, **k: _manifest_response(data))
     assert update_check._fetch_manifest_entry(5)["version"] == "2.1.0"
+    assert update_check.MANIFEST_KEY == "carmen-pdf"
+
+
+def test_update_check_falls_back_to_the_kantan_key_first(monkeypatch):
+    data = {"kantan-pdf": {"version": "2.0.0", "url": "https://example.com/kantan"},
+            "simple-pdf-editor": {"version": "1.1.0", "url": "https://example.com/old"}}
+    monkeypatch.setattr(update_check.requests, "get", lambda *a, **k: _manifest_response(data))
+    assert update_check._fetch_manifest_entry(5)["version"] == "2.0.0"
 
 
 def test_update_check_falls_back_to_the_old_key(monkeypatch):
@@ -218,15 +330,25 @@ def test_update_check_falls_back_to_the_old_key(monkeypatch):
 
 def test_preferences_defaults_and_round_trip(api):
     prefs = api.get_preferences()
-    assert (prefs["output_mode"], prefs["compress_preset"], prefs["theme"]) == ("app_folder", "standard", "day")
+    assert (prefs["output_mode"], prefs["compress_preset"]) == ("app_folder", "standard")
+    assert "theme" not in prefs
 
-    saved = api.set_preferences({"theme": "night", "compress_preset": "strong", "output_mode": "beside_source"})
-    assert saved["ok"] and saved["theme"] == "night"
-    assert settings.load() == {"output_mode": "beside_source", "compress_preset": "strong", "theme": "night"}
+    saved = api.set_preferences({"compress_preset": "strong", "output_mode": "beside_source"})
+    assert saved["ok"] and saved["compress_preset"] == "strong"
+    assert settings.load() == {"output_mode": "beside_source", "compress_preset": "strong"}
+
+
+def test_the_old_day_night_choice_is_dropped(api):
+    # a settings file of Kantan PDF 2.0.0 still has the key
+    (license_mod.app_data_dir() / settings.SETTINGS_FILENAME).write_text(
+        json.dumps({"output_mode": "ask", "compress_preset": "strong", "theme": "night"}))
+    assert settings.load() == {"output_mode": "ask", "compress_preset": "strong"}
+    assert "theme" not in api.set_preferences({"theme": "night"})
+    assert "theme" not in json.loads((license_mod.app_data_dir() / settings.SETTINGS_FILENAME).read_text())
 
 
 def test_preferences_ignore_wrong_values(api):
-    api.set_preferences({"theme": "pink", "output_mode": "everywhere", "extra": 1})
+    api.set_preferences({"compress_preset": "pink", "output_mode": "everywhere", "extra": 1})
     assert settings.load() == settings.DEFAULTS
 
 
@@ -298,7 +420,7 @@ def test_result_line_data_and_open_buttons(api, tmp_path, monkeypatch):
 
     result = api.run_rotate("", 90)
 
-    assert result["message"] == 'Rotated all pages by 90°. Saved as "doc.pdf" in the folder "Kantan PDF Output".'
+    assert result["message"] == 'Rotated all pages by 90°. Saved as "doc.pdf" in the folder "Carmen PDF Output".'
     assert api.open_result(result["output_path"], "file")["ok"]
     assert api.open_result(result["output_path"], "folder")["ok"]
     assert opened == [result["output_path"], result["output_dir"]]

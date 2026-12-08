@@ -10,6 +10,12 @@ function template(preset) {
     <div class="panel-controls">
       <label><input type="radio" name="compress-preset" value="standard" ${checked('standard')}> Standard</label>
       <label><input type="radio" name="compress-preset" value="strong" ${checked('strong')}> Strong (smaller file, lower picture quality)</label>
+    </div>
+    <div class="panel-controls">
+      <label><input type="checkbox" id="compress-grey"> Black and white (grey)</label>
+      <span class="quiet">Pictures and scans turn grey: a colour scan gets much smaller. Typed text keeps its colour.</span>
+    </div>
+    <div class="panel-controls">
       <button id="compress-run-btn" class="primary-btn">Compress</button>
     </div>
     <div id="compress-status" class="status-message"></div>
@@ -40,8 +46,9 @@ async function runCompress() {
   const status = () => panelRef.querySelector('#compress-status');
   const runBtn = panelRef.querySelector('#compress-run-btn');
   const preset = panelRef.querySelector('input[name="compress-preset"]:checked').value;
+  const grey = panelRef.querySelector('#compress-grey').checked;
   runBtn.disabled = true;
-  const result = await runJob(status(), 'Compressing', () => window.pywebview.api.run_compress(preset));
+  const result = await runJob(status(), 'Compressing', () => window.pywebview.api.run_compress(preset, grey));
   runBtn.disabled = false;
   await finishJob(result, status);
 }

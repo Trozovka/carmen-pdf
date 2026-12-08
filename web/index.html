@@ -1,14 +1,15 @@
 <!doctype html>
-<html lang="en" data-theme="day">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Kantan PDF</title>
+<title>Carmen PDF</title>
+<link rel="icon" href="img/carmen-icon.svg">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 
 <header id="toolbar">
-  <div class="toolbar-brand">Kantan PDF</div>
+  <img class="toolbar-brand" src="img/carmen-pdf-header-on-teal.svg" alt="Carmen PDF" width="189" height="30">
   <span id="current-file-name" class="current-file-name">No file open</span>
   <button id="close-file-btn" class="bar-btn hidden" title="Close this PDF">Close file</button>
   <button id="plan-tag" class="plan-tag hidden" title="Licence"></button>
@@ -45,14 +46,19 @@
     <button class="tool-btn" data-tool="reorder">Reorder</button>
     <button class="tool-btn" data-tool="delete">Delete Pages</button>
     <button class="tool-btn" data-tool="rotate">Rotate</button>
+    <button class="tool-btn" data-tool="crop">Crop</button>
 
     <div class="nav-title needs-doc-title">Change the page</div>
+    <button class="tool-btn" data-tool="sign">Sign</button>
     <button class="tool-btn" data-tool="edit">Edit<span class="pro-tag hidden">Pro</span></button>
     <button class="tool-btn" data-tool="redact">Redact<span class="pro-tag hidden">Pro</span></button>
+    <button class="tool-btn" data-tool="numbers">Page numbers</button>
+    <button class="tool-btn" data-tool="watermark">Watermark<span class="pro-tag hidden">Pro</span></button>
 
     <div class="nav-title needs-doc-title">The whole file</div>
     <button class="tool-btn" data-tool="compress">Compress</button>
-    <button class="tool-btn" data-tool="export">Pages to pictures</button>
+    <button class="tool-btn" data-tool="flatten">Flatten</button>
+    <button class="tool-btn" data-tool="export">Export</button>
     <button class="tool-btn" data-tool="details">Document details</button>
     <button class="tool-btn" data-tool="addpw">Add password</button>
     <button class="tool-btn" data-tool="removepw">Remove password</button>
@@ -74,6 +80,11 @@
       <section class="tool-panel" id="panel-reorder"></section>
       <section class="tool-panel" id="panel-delete"></section>
       <section class="tool-panel" id="panel-rotate"></section>
+      <section class="tool-panel" id="panel-crop"></section>
+      <section class="tool-panel" id="panel-sign"></section>
+      <section class="tool-panel" id="panel-numbers"></section>
+      <section class="tool-panel" id="panel-watermark"></section>
+      <section class="tool-panel" id="panel-flatten"></section>
       <section class="tool-panel" id="panel-compress"></section>
       <section class="tool-panel" id="panel-edit"></section>
       <section class="tool-panel" id="panel-export"></section>
@@ -100,7 +111,7 @@
   underlying cause.
 -->
 <div id="startup-overlay">
-  <div class="startup-overlay-message">Starting Kantan PDF&hellip;</div>
+  <div class="startup-overlay-message">Starting Carmen PDF&hellip;</div>
 </div>
 
 <script src="vendor/fabric/fabric.min.js" defer></script>

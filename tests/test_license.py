@@ -27,10 +27,14 @@ def in_process_verification(monkeypatch):
     specifically cover the subprocess/timeout mechanism override this
     themselves (see test_activate_hung_network_call_times_out_instead_of_hanging_forever)."""
     def _in_process(license_key):
-        try:
-            return {"ok": True, "data": license_mod._do_gumroad_request(license_key)}
-        except license_mod.LicenseError as e:
-            return {"ok": False, "error": str(e)}
+        # the worker's own code, so its answer is the real one
+        import contextlib
+        import io
+        from app import worker
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            worker.run("verify-license", [license_key])
+        return json.loads(out.getvalue())
     monkeypatch.setattr(license_mod, "_verify_via_worker", _in_process)
 
 
@@ -71,11 +75,28 @@ def test_activate_already_used_elsewhere_is_refused():
     assert license_mod.has_valid_local_activation() is False
 
 
-def test_activate_invalid_key_raises_clear_error():
+def test_activate_invalid_key_shows_the_programs_own_sentence(caplog):
+    server_text = "That license does not exist for the provided product. (NOT-A-REAL-KEY)"
     with patch.object(license_mod.requests, "post",
-                       return_value=_fake_response({"success": False, "message": "That license does not exist."})):
-        with pytest.raises(license_mod.LicenseError, match="does not exist"):
-            license_mod.activate("NOT-A-REAL-KEY")
+                       return_value=_fake_response({"success": False, "message": server_text})):
+        with caplog.at_level("INFO", logger="app.license"):
+            with pytest.raises(license_mod.LicenseError) as caught:
+                license_mod.activate("NOT-A-REAL-KEY")
+    assert str(caught.value) == "This key is not valid. Check it and try again."
+    # the server's sentence is kept for the log, without the key
+    assert "does not exist for the provided product" in caplog.text
+    assert "NOT-A-REAL-KEY" not in caplog.text
+
+
+def test_no_message_for_the_user_is_in_us_spelling():
+    import inspect
+    import re
+    from app import worker
+    for module in (license_mod, worker):
+        source = inspect.getsource(module)
+        shown = re.findall(r'(?:LicenseError|"error":)\s*\(?\s*f?"([^"]*)"', source)
+        assert shown
+        assert not [text for text in shown if "license" in text.lower()], shown
 
 
 def test_activate_network_failure_raises_clear_error():
@@ -135,7 +156,7 @@ def test_local_record_with_wrong_fingerprint_is_not_trusted(monkeypatch):
 
 def test_empty_license_key_rejected_before_network_call():
     with patch.object(license_mod.requests, "post", side_effect=AssertionError("should not call network")):
-        with pytest.raises(license_mod.LicenseError, match="enter your license key"):
+        with pytest.raises(license_mod.LicenseError, match="Type your licence key first"):
             license_mod.verify_license_online("")
 
 
@@ -168,7 +189,7 @@ def test_owner_override_key_is_exact_match_only(monkeypatch):
 #      stick and run it on another PC. That PC's own %APPDATA% has no
 #      activation.json at all, since that file was never part of the
 #      install folder in the first place.
-#   2. Copy the app AND the %APPDATA%\KantanPDF\activation.json
+#   2. Copy the app AND the %APPDATA%\CarmenPDF\activation.json
 #      file, trying to bring the "this device is activated" record along.
 #      This still fails, because has_valid_local_activation() recomputes
 #      the fingerprint fresh from the machine it's actually running on —

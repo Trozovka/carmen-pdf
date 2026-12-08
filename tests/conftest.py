@@ -30,6 +30,9 @@ def isolated_output_folder(tmp_path, monkeypatch):
     # never looks at Path.home(): without this line a test run on Windows
     # writes into the real Documents folder (it did, once, 4 Dec 2026).
     monkeypatch.setattr(output_paths, "_known_documents_folder", lambda: None)
+    # and a stand-in Documents folder set on the developer's computer
+    # (see output_paths.DOCUMENTS_OVERRIDE_VARIABLE) must not leak in
+    monkeypatch.delenv(output_paths.DOCUMENTS_OVERRIDE_VARIABLE, raising=False)
 
 
 @pytest.fixture

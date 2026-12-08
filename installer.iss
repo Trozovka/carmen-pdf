@@ -5,27 +5,31 @@
 ; (very slow startup), while an installed onedir app launches fast on
 ; every run after the one-time install.
 [Setup]
-; Kantan PDF was called Simple PDF Editor up to 1.1.0. The AppId is the
-; SAME on purpose: Windows then treats 2.0.0 as an update of the installed
-; program (one entry in "Apps", the old one is replaced) and not as a
-; second program. Never change it.
+; Carmen PDF was called Kantan PDF in 2.0.0 and Simple PDF Editor up to
+; 1.1.0. The AppId is the SAME on purpose: Windows then treats this
+; version as an update of the installed program (one entry in "Apps", the
+; old one is replaced) and not as a second program. Never change it.
 AppId={{2F1E7E2A-6C6B-4B0A-9B2C-9C6E2E9F6B10}}
-AppName=Kantan PDF
-AppVersion=2.0.0
+AppName=Carmen PDF
+AppVersion=2.1.0
+; shown in the file details of the installer itself
+VersionInfoVersion=2.1.0.0
+VersionInfoProductName=Carmen PDF
 AppPublisher=John Winsome Munar
 AppPublisherURL=https://captainmunar.com
-; A new install goes to "Kantan PDF". An update stays in the folder the
+; A new install goes to "Carmen PDF". An update stays in the folder the
 ; user already has (UsePreviousAppDir is on by default).
-DefaultDirName={autopf}\Kantan PDF
-DefaultGroupName=Kantan PDF
+DefaultDirName={autopf}\Carmen PDF
+DefaultGroupName=Carmen PDF
 ; The Start menu entry gets the new name on an update too.
 UsePreviousGroup=no
-UninstallDisplayIcon={app}\KantanPDF.exe
+UninstallDisplayIcon={app}\CarmenPDF.exe
 Compression=lzma2
 SolidCompression=yes
 OutputDir=installer_output
-OutputBaseFilename=KantanPDFSetup
+OutputBaseFilename=CarmenPDFSetup
 SetupIconFile=assets\app.ico
+WizardSmallImageFile=assets\installer-small.bmp
 PrivilegesRequired=admin
 DisableProgramGroupPage=yes
 ; DisableDirPage defaults to "no" -- the wizard already shows the
@@ -34,12 +38,13 @@ DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 
-; What 1.x left behind: the old program file, its Start menu folder and
-; its desktop shortcut. The bundled libraries are cleared so no file of an
+; What 1.x and 2.0.0 left behind: the old program files, their Start menu
+; folders and their desktop shortcuts. The bundled libraries are cleared so no file of an
 ; older version stays in the folder. The user's settings (%APPDATA%) and
 ; the output folder in Documents are NOT touched here.
 [InstallDelete]
 Type: files; Name: "{app}\SimplePdfEditor.exe"
+Type: files; Name: "{app}\KantanPDF.exe"
 Type: filesandordirs; Name: "{app}\_internal"
 Type: files; Name: "{group}\Simple PDF Editor.lnk"
 Type: filesandordirs; Name: "{commonprograms}\Simple PDF Editor"
@@ -47,9 +52,19 @@ Type: filesandordirs; Name: "{userprograms}\Simple PDF Editor"
 Type: files; Name: "{autodesktop}\Simple PDF Editor.lnk"
 Type: files; Name: "{commondesktop}\Simple PDF Editor.lnk"
 Type: files; Name: "{userdesktop}\Simple PDF Editor.lnk"
+Type: files; Name: "{group}\Kantan PDF.lnk"
+Type: filesandordirs; Name: "{commonprograms}\Kantan PDF"
+Type: filesandordirs; Name: "{userprograms}\Kantan PDF"
+Type: files; Name: "{autodesktop}\Kantan PDF.lnk"
+Type: files; Name: "{commondesktop}\Kantan PDF.lnk"
+Type: files; Name: "{userdesktop}\Kantan PDF.lnk"
 
 [Files]
-Source: "dist\KantanPDF\*"; DestDir: "{app}"; Flags: recursesubdirs
+; ignoreversion: every file is replaced, also when the installed one
+; carries the same version number. Without it a newer build of the SAME
+; version left the old CarmenPDF.exe in place ("Same version.
+; Skipping." in the Setup log) beside the new pages of the program.
+Source: "dist\CarmenPDF\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 Source: "THIRD-PARTY-NOTICES.md"; DestDir: "{app}"
 ; Microsoft's small (~2MB) Evergreen bootstrapper for the WebView2
@@ -69,27 +84,28 @@ Source: "MicrosoftEdgeWebView2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterin
 ; deleting the user's edited PDFs. uninsneveruninstall means the
 ; uninstaller will never remove this folder or its contents, no matter
 ; what's in it.
-; A computer that already has "Simple PDF Editor Output" keeps it: the
-; app goes on saving there (app/output_paths.py has the same rule), so no
-; second, empty folder is made and the desktop shortcut the user already
-; has still points to the right place.
+; A computer that already has "Kantan PDF Output" or "Simple PDF Editor
+; Output" keeps it: the app goes on saving there (app/output_paths.py has
+; the same rule), so no second, empty folder is made and the desktop
+; shortcut the user already has still points to the right place.
 [Dirs]
-Name: "{userdocs}\Kantan PDF Output"; Flags: uninsneveruninstall; Check: not OldOutputFolderExists
+Name: "{userdocs}\Carmen PDF Output"; Flags: uninsneveruninstall; Check: not OldOutputFolderExists
 
 [Icons]
-Name: "{group}\Kantan PDF"; Filename: "{app}\KantanPDF.exe"
-Name: "{autodesktop}\Kantan PDF"; Filename: "{app}\KantanPDF.exe"
-Name: "{autodesktop}\Kantan PDF Output"; Filename: "{userdocs}\Kantan PDF Output"; Check: not OldOutputFolderExists
+Name: "{group}\Carmen PDF"; Filename: "{app}\CarmenPDF.exe"
+Name: "{autodesktop}\Carmen PDF"; Filename: "{app}\CarmenPDF.exe"
+Name: "{autodesktop}\Carmen PDF Output"; Filename: "{userdocs}\Carmen PDF Output"; Check: not OldOutputFolderExists
 
 [Run]
 Filename: "{tmp}\MicrosoftEdgeWebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2 Runtime..."; Check: not IsWebView2RuntimeInstalled; Flags: waituntilterminated
-Filename: "{app}\KantanPDF.exe"; Description: "Start Kantan PDF"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\CarmenPDF.exe"; Description: "Start Carmen PDF"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function OldOutputFolderExists: Boolean;
 begin
-  Result := DirExists(ExpandConstant('{userdocs}\Simple PDF Editor Output'))
-    and not DirExists(ExpandConstant('{userdocs}\Kantan PDF Output'));
+  Result := (DirExists(ExpandConstant('{userdocs}\Kantan PDF Output'))
+      or DirExists(ExpandConstant('{userdocs}\Simple PDF Editor Output')))
+    and not DirExists(ExpandConstant('{userdocs}\Carmen PDF Output'));
 end;
 
 // Checks the registry key the WebView2 Runtime's own installer writes

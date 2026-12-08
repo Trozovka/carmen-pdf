@@ -1,11 +1,14 @@
-# Kantan PDF
+# Carmen PDF
 
-A PDF editor for Windows that works on your own computer. Merge, split,
-reorder, delete and rotate pages, compress, edit the page, redact, add
-or remove a password, turn pictures into a PDF and PDF pages into
-pictures. No account. Nothing is uploaded.
+A PDF tool for Windows that works on your own computer. Merge, split,
+reorder, delete, rotate and crop pages, sign, add page numbers and a
+watermark, compress, flatten, edit the page, redact, add or remove a
+password, turn pictures into a PDF and a PDF into pictures or text. No
+account. Nothing is uploaded.
 
-Kantan PDF was called Simple PDF Editor up to version 1.1.0.
+Carmen PDF was called Simple PDF Editor up to version 1.1.0. Version
+2.0.0 had a short-lived interim name; its file and folder names still
+appear below only so that an update from it works.
 
 Open source, AGPL-3.0. See `LICENSE` and `THIRD-PARTY-NOTICES.md`.
 
@@ -13,19 +16,22 @@ Website: [captainmunar.com](https://captainmunar.com). Email:
 hello@captainmunar.com. Made by John Winsome Munar, Master Mariner.
 
 Keywords: PDF editor Windows, offline PDF tool, merge PDF, split PDF,
-rotate PDF, compress PDF, redact PDF, PDF password, images to PDF, PDF
-to PNG, PDF to JPG, fill PDF form.
+split PDF by size, rotate PDF, crop PDF, sign PDF, signature, ship
+stamp, page numbers, header and footer, watermark, flatten PDF form,
+compress PDF, grey scan, redact PDF, PDF password, images to PDF, PDF to
+PNG, PDF to JPG, PDF to TIFF, PDF to text, fill PDF form.
 
 ## Download
 
-Open [Releases](https://github.com/Trozovka/simple-pdf-editor-releases/releases/latest)
-and take the file `KantanPDFSetup.exe` (Windows 10 or 11). If Windows
-shows "Windows protected your PC", press More info, then Run anyway.
-`SHA256.txt` beside it holds the checksum of the file.
+Open [Releases](https://github.com/Trozovka/carmen-pdf/releases/latest)
+and take the installer file (Windows 10 or 11). From version 2.1.0 it is
+named `CarmenPDFSetup.exe`. If Windows shows "Windows protected your
+PC", press More info, then Run anyway. `SHA256.txt` beside it holds the
+checksum of the file.
 
 ## How to use it
 
-1. Run `KantanPDFSetup.exe` and start Kantan PDF.
+1. Run `CarmenPDFSetup.exe` and start Carmen PDF.
 2. Press "Open PDF", or drag a PDF into the window.
 3. Pick a tool in the list on the left. The line under the top bar
    tells you what to do next.
@@ -38,36 +44,78 @@ shows "Windows protected your PC", press More info, then Run anyway.
 Tools that need an open PDF are grey until you open one. Merge PDFs and
 Images to PDF take several files of their own.
 
+How to sign a paper:
+
+1. Open the PDF and pick Sign.
+2. The first time: press "New signature". Draw it with the mouse, or
+   press "Load picture" and take a photo or scan of your signature
+   (PNG or JPG; "Make white paper see-through" takes the paper away).
+   Press Keep. It is saved for next time.
+3. Click your signature in the bar, then click on the page where it
+   goes. Drag it to move it, drag a corner to make it larger or smaller.
+4. "Date" and "Text" work the same way: click the button, click on the
+   page. Text is for your name and rank.
+5. Press Save.
+
 ## The tools
 
 | Tool | What it does |
 | --- | --- |
-| Merge PDFs | Several PDFs in, one PDF out, in the order of the list |
+| Merge PDFs | Several PDFs in, one PDF out, in the order of the list. Or "Fronts in one file, backs in another": two files mixed page by page, for a two-sided paper scanned in two runs (the backs may be in reverse order) |
 | Images to PDF | Several pictures in, one PDF out, one page for each picture |
-| Split / Extract | Chosen pages into one new PDF, or into several |
+| Split / Extract | Chosen pages into one new PDF, or into several. Or parts not bigger than a size in MB (for an email limit). Or each page cut in half (two pages on one sheet) |
 | Reorder | Drag pages into a new order |
 | Delete Pages | Take pages out |
 | Rotate | Turn all pages or chosen pages |
-| Edit (Pro) | Text, shapes, pictures, highlight, strike out, draw, form fields, links, find and replace |
+| Crop | Draw a box on the page, or trim the white margins automatically. This page, all pages or chosen pages |
+| Sign | Put a saved signature on the page, with the date and typed text (name, rank). Pro: more signatures, initials and stamps |
+| Edit (Pro) | Text (size in points, long lines break at the page edge), shapes, pictures, highlight, strike out, draw, form fields, links, find and replace |
 | Redact (Pro) | Draw a box. Save removes the text under the box |
-| Compress | Smaller file; pictures inside lose some quality |
-| Pages to pictures | Each page as a PNG or JPG file |
+| Page numbers | Page numbers (top or bottom; left, centre or right; "1", "Page 1", "1 of N", "Page 1 of N", "1 / N"; start number) and a header and footer line (file name, date, any text) |
+| Watermark (Pro) | A text (COPY, DRAFT, For port clearance only, your own words) or a picture across the pages. Diagonal or straight, three sizes, grey or red, as strong as you choose |
+| Compress | Smaller file; pictures inside lose some quality. "Black and white (grey)" turns pictures and scans grey, which makes a colour scan much smaller |
+| Flatten | Filled form fields and notes become part of the page and can not be changed any more |
+| Export | Each page as a PNG, JPG or TIFF picture; all the text as one .txt file; or the pictures stored inside the PDF |
 | Document details | Title, author, subject, keywords |
 | Add password | The file asks for the password when it is opened (AES-256) |
 | Remove password | You must type the password to remove it |
+
+Every tool works on a file with a password too: you type the password
+once when you open it, and every result keeps that password. (The text
+file from Export has no password: it is not a PDF.)
 
 Limits to know about:
 
 - Redact removes the text under the box. Always open the result and
   check it before you send it. It does not look for the same words
   elsewhere in the file.
-- New text, changed text and find and replace are written in the
-  built-in fonts (Helvetica, Times, Courier). These only have Latin
-  letters. Text with other letters is refused with a message; the file
-  is not changed.
+- Crop hides what is outside the box. It does not delete it: someone
+  with a PDF tool can bring it back. To remove something for good, use
+  Redact.
+- A signature made here is a picture on the page. It is not a digital
+  signature with a certificate, and it does not prove who signed.
+- Your saved signature and stamps are picture files in the settings
+  folder of your Windows user (`%APPDATA%\CarmenPDF\signatures`). They
+  have no password. Anyone who can use your Windows account can use
+  them. "Remove" (the small x on the picture) deletes the file; "Undo
+  remove" brings it back until the program is closed.
+- New text, changed text, page numbers, header, footer and watermark
+  text are written in the built-in fonts (Helvetica, Times, Courier).
+  These only have Latin letters. Text with other letters is refused
+  with a message; the file is not changed.
+- "Black and white (grey)" turns pictures grey. Text and lines that
+  were typed or drawn (not scanned) keep their colour.
+- There is no OCR. "Text of the PDF" in Export saves text that is
+  stored as text. A scan is a picture of text and gives nothing.
+- Split by size: a single page that is bigger than the limit on its own
+  becomes a part of its own, and the result line says so. Compress the
+  PDF first.
+- Flatten keeps links as links. Find and replace on a page that is
+  stored turned (a scan with a rotation) may write the new words the
+  wrong way up; the other tools handle such pages.
 - A file that only has "permission" flags (no printing, no copying) and
   no password to open it is treated as an open file. Such flags are not
-  security and Kantan PDF does not offer them.
+  security and Carmen PDF does not offer them.
 - A password protects the file only as well as the password is hard to
   guess.
 
@@ -75,7 +123,7 @@ Limits to know about:
 
 Settings > Preferences:
 
-- **In the Kantan PDF folder** (default): `Documents\Kantan PDF Output`.
+- **In the Carmen PDF folder** (default): `Documents\Carmen PDF Output`.
 - **Beside the file I opened**: the same folder as your own file.
 - **Ask each time**: a Save As window for every result.
 
@@ -84,20 +132,34 @@ The new one gets a number: `report (1).pdf`. Several steps on the same
 open PDF (Compress, then Rotate, then Save in the editor) keep writing
 the same result file, not `(1) (1)` copies.
 
-Preferences also holds the compress strength to start with, and the Day
-or Night look.
+Jobs that make many files (pages as pictures, pictures inside the PDF)
+put them in a new folder of their own.
+
+Preferences also holds the compress strength to start with. There is
+one look; the Day and Night choice of 2.0.0 was taken out in 2.1.0.
 
 ## Free and Pro (one program)
 
 The program always opens. There is no key screen at the door.
 
-- **Free for good:** everything except the page editor.
-- **Pro:** the page editor (Edit and Redact).
+- **Free for good:** Merge PDFs (with fronts and backs), Images to PDF,
+  Split / Extract (with split by size and cut in half), Reorder, Delete
+  Pages, Rotate, Crop, Sign with one saved signature plus date and
+  typed text, Page numbers with header and footer, Compress (with
+  grey), Flatten, Export, Document details, Add password, Remove
+  password.
+- **Pro:** the page editor (Edit and Redact), Watermark, and in Sign
+  more than one saved signature, saved initials and saved stamps (ship
+  stamp, company stamp).
 - **Trial:** every new install has all of Pro for 30 days, counted from
-  the first start. After that Edit shows what Pro adds. The free tools
-  go on working.
-- The split is enforced in Python (`Api._require_pro` in `app/api.py`
-  guards every `edit_*` call), not only on the screen.
+  the first start. After that the Pro tools show what Pro adds. The
+  free tools go on working. Signatures and stamps saved in the trial
+  are kept: the first signature stays usable, the others show a Pro tag
+  until Pro is unlocked.
+- The split is enforced in Python, not only on the screen:
+  `Api._require_pro` in `app/api.py` guards every `edit_*` call,
+  `run_watermark` and `preview_watermark`, and in `sign_add` and
+  `sign_apply` everything beyond the one free signature.
 
 To unlock Pro: Settings > Licence, paste the licence key from your
 purchase email, press "Unlock Pro". The key is checked once over the
@@ -105,24 +167,31 @@ internet and tied to that computer. After that Pro works offline. A key
 already used on one computer is refused on a second one. A licence
 problem never stops the program: it falls back to Free.
 
-The licence code (`app/license.py`) is the same as in 1.1.0. The owner's
-own key is read from the environment variable `SPE_OWNER_KEY` or
-`KANTAN_OWNER_KEY` on his own computer and is not in the source.
+The licence code (`app/license.py`) checks keys the same way as in
+1.1.0 and 2.0.0, so a key that was bought before keeps working. The
+owner's own key is read from the environment variable `SPE_OWNER_KEY`,
+`KANTAN_OWNER_KEY` or `CARMEN_OWNER_KEY` on his own computer and is not
+in the source.
 
-## Coming from Simple PDF Editor 1.1.0
+## Coming from version 2.0.0 or Simple PDF Editor 1.x
 
-Install Kantan PDF over the old program. The installer has the same
+Install Carmen PDF over the old program. The installer has the same
 AppId, so Windows sees it as an update, not a second program.
 
-- The old program file and its shortcuts are removed. New shortcuts are
-  named Kantan PDF.
-- Your licence and your trial start date are copied once from
-  `%APPDATA%\SimplePdfEditor` to `%APPDATA%\KantanPDF`. The old folder
-  is left in place.
-- If `Documents\Simple PDF Editor Output` is there, Kantan PDF keeps
-  saving in it. A new install uses `Documents\Kantan PDF Output`.
-- The update check reads the key `kantan-pdf` from the public
-  `versions.json` and falls back to the old key `simple-pdf-editor`.
+- The old program file (`KantanPDF.exe`, `SimplePdfEditor.exe`) and its
+  shortcuts are removed. New shortcuts are named Carmen PDF. The
+  program stays in the folder it was installed in; a new install goes
+  to `C:\Program Files\Carmen PDF`.
+- Your licence, your trial start date and your preferences are copied
+  once to `%APPDATA%\CarmenPDF`, from `%APPDATA%\KantanPDF` when it is
+  there, else from `%APPDATA%\SimplePdfEditor`. The old folders are
+  left in place and are not changed.
+- If `Documents\Kantan PDF Output` or `Documents\Simple PDF Editor
+  Output` is there, Carmen PDF keeps saving in it. A new install uses
+  `Documents\Carmen PDF Output`.
+- The update check reads the key `carmen-pdf` from the public
+  `versions.json` and falls back to `kantan-pdf`, then to
+  `simple-pdf-editor`.
 
 ## How it is built
 
@@ -138,8 +207,11 @@ A web front end in a native window, not a browser tab and not Electron.
   `Map.prototype.getOrInsertComputed`, which WebView2 does not have
   yet, and page drawing breaks after the first page.
 - **Back end:** Python does the PDF work. `app/pdf_ops.py` (pikepdf:
-  merge, split, reorder, delete, rotate, compress, password, pictures)
-  and `app/edit_ops.py` (PyMuPDF: the page editor and redaction).
+  merge, split, reorder, delete, rotate, compress, password, pictures,
+  text), `app/edit_ops.py` (PyMuPDF: the page editor and redaction),
+  `app/page_tools.py` (PyMuPDF: page numbers, watermark, flatten, crop,
+  cut in half, placing signature pictures) and `app/sign_store.py` (the
+  saved signatures and stamps).
   `app/api.py` is the bridge: every public method of `Api` can be
   called from JS as `window.pywebview.api.<name>(...)`.
 - **One document, every tool:** `Api` holds the open document in memory
@@ -169,6 +241,13 @@ Rules the code keeps (each has a test):
   while open. Every result is written with the same password again.
 - **Long documents:** page pictures are drawn only when they come into
   view, and a change redraws only the tool that is on screen.
+- **Turned pages:** a page that is stored with a rotation (many scans
+  are) is shown upright. What is drawn, signed, numbered, watermarked
+  or cropped on it lands where it is on screen.
+- **The new tools change a copy.** Sign, Page numbers, Watermark,
+  Flatten, Crop and cut in half work on a copy of the open document and
+  write it only when the whole job worked. A wrong input is refused
+  before any Save As window opens.
 
 ## Tests
 
@@ -190,20 +269,54 @@ Screen pictures without starting the program, on the Windows laptop
 from WSL:
 
 ```bash
-python tools/preview.py            # all scenes, Day and Night
-python tools/preview.py edit menu  # only these
+python tools/preview.py            # all scenes
+python tools/preview.py sign crop  # only these
 ```
 
 This loads the front end in headless Microsoft Edge with a stand-in for
 the Python side and a made-up PDF. Pictures go to
-`C:\Users\Public\kantan-pdf-preview\shots`. It shows the page only. It
+`C:\Users\Public\carmen-pdf-preview\shots`. It shows the page only. It
 cannot show the native file dialogs or the real window frame.
+
+The packed program in its real window, on the Windows laptop, with the
+Windows Python of the build folder:
+
+```
+venv-win\Scripts\python.exe tools\real_check.py dist\CarmenPDF\CarmenPDF.exe
+venv-win\Scripts\python.exe tools\real_check.py dist\CarmenPDF\CarmenPDF.exe sign tools
+```
+
+`tools/real_check.py` starts the packed program with a temporary
+settings folder and a temporary Documents folder, so your own settings,
+licence, saved signatures and results are never touched. It sends
+clicks, drags and typing to the page through the WebView2 debug port
+(your mouse and keyboard are not used), fills the real Open and Save As
+windows by window message, and opens every saved result with PyMuPDF to
+see that the drawing, the signature, the page numbers and so on are
+really in the file. Scenes: `licence` (settings and a Pro licence of
+the older versions carry over), `look`, `drop` (drag and drop), `edit`
+(drawing and redacting with the mouse), `sign`, `tools`, `folders`,
+`typed` (text in Edit: the size in points, a long line that wraps, the
+saved page against the page while typing) and `wording` ("1 page",
+"2 pages").
+Pictures of the program's own windows go to
+`C:\Users\Public\carmen-pdf-real\shots`, or to the folder named in
+`CARMEN_REAL_SHOTS`. It needs the package `websocket-client` in
+`C:\Users\Public\carmen-pdf-real\lib`.
+
+`tools/real_memory_check.py <exe> <big.pdf>` opens one big PDF ten
+times in the packed program, runs a few tools and prints the memory of
+the Python part and of the browser part after every step. Make the big
+PDF with `tools/make_big_pdf.py out.pdf` (340 pages of made-up text,
+fonts and pictures). Use it to compare two builds.
 
 `python3 main.py` runs the real app. On Linux it needs a pywebview GUI
 back end (`pip install pyqt6 pyqt6-webengine qtpy`), for development
-only. With the variable `KANTAN_PDF_SHOW` set to a tool name or to
+only. With the variable `CARMEN_PDF_SHOW` set to a tool name or to
 `menu`, `howto`, `preferences`, `licence`, `suggest` or `about`, the app
-opens straight on that screen.
+opens straight on that screen. With `CARMEN_PDF_DOCUMENTS` set to a
+folder that is there, that folder is used in place of Documents (this
+is what keeps `tools/real_check.py` out of the real Documents folder).
 
 ## How update checking works
 
@@ -216,8 +329,8 @@ a small public file,
 `versions.json` in [Trozovka/app-versions](https://github.com/Trozovka/app-versions):
 a version number and a download link, nothing else.
 
-On each release: bump `APP_VERSION`, `installer.iss` (`AppVersion`) and
-`version_info.txt`, and update the `kantan-pdf` entry in that file. A
+On each release: bump `APP_VERSION`, `installer.iss` (`AppVersion` and
+`VersionInfoVersion`) and `version_info.txt`, and update the `carmen-pdf` entry in that file. A
 test checks that the three version numbers in this repo agree.
 
 ## Building the installer
@@ -231,7 +344,7 @@ on every push.
 2. Imports the key packages once, so a bad wheel fails here in plain
    sight (`shell: bash` on purpose: PowerShell does not fail a step on
    a non-zero exit).
-3. Packs the app into `dist/KantanPDF/` with PyInstaller (`--onedir`,
+3. Packs the app into `dist/CarmenPDF/` with PyInstaller (`--onedir`,
    `--noconsole`). `--collect-all pythonnet` and `clr_loader` are
    needed: pywebview's Windows back end imports `clr` deep inside a
    dynamic import chain that PyInstaller does not follow, and without
@@ -240,14 +353,21 @@ on every push.
    front end.
 4. Starts the packed app and checks that it is still running after 10
    seconds.
-5. Wraps `dist/KantanPDF/` into one installer with Inno Setup
-   (`installer.iss`): `KantanPDFSetup.exe`. The installer also puts
+5. Wraps `dist/CarmenPDF/` into one installer with Inno Setup
+   (`installer.iss`): `CarmenPDFSetup.exe`. The installer also puts
    `LICENSE.txt` and `THIRD-PARTY-NOTICES.md` in the program folder and
    installs the WebView2 Runtime when it is missing.
 6. Publishes a release tagged `latest-build` in this repo.
 
-`installer.iss` must keep its `AppId`. That is what makes 2.0.0 an
-update of 1.x on the user's computer.
+`installer.iss` must keep its `AppId`. That is what makes each new
+version an update of the one before on the user's computer, also across
+the two changes of name.
+
+On the laptop the same two steps are run by hand in
+`D:\SimplePdfEditorBuild` (a copy of the committed tree with a Windows
+Python in `venv-win`): PyInstaller with the options above, then
+`D:\InnoSetup\ISCC.exe installer.iss`. The installer lands in
+`installer_output\CarmenPDFSetup.exe`.
 
 ## Known issue: antivirus can hang the first start
 
@@ -262,8 +382,9 @@ confirmed.
 
 Workaround for a user: Bitdefender > Advanced Threat Defense > Manage
 exceptions > add the install folder (default
-`C:\Program Files\Kantan PDF`; after an update from 1.x the folder is
-still `C:\Program Files\Simple PDF Editor`).
+`C:\Program Files\Carmen PDF`; after an update the folder is the one
+the older version was installed in, `C:\Program Files\Kantan PDF` or
+`C:\Program Files\Simple PDF Editor`).
 
 Real fix, not done yet: sign the installer, and send the built app to
 Bitdefender's false-positive review.

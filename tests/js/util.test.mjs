@@ -7,7 +7,8 @@ import path from 'node:path';
 
 import {
   TOOLS, base64ToBytes, bytesToBase64, collectOps, createRenderQueue, escapeHtml,
-  newPasswordProblem, nextStepText, objectToOp, plural, toolIsAvailable,
+  newPasswordProblem, newTextBoxPlace, nextStepText, objectToOp, plural, textIsOverEdge, textSizePt, toolIsAvailable,
+  TEXT_FIRST_BASELINE, TEXT_LINE_STEP,
 } from '../../web/js/util.js';
 
 const webDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web');
@@ -111,12 +112,14 @@ test('user text: new name everywhere, no old name, no Gumroad, no Gmail', () => 
   for (const file of files) {
     const text = read(file);
     assert.doesNotMatch(text, /Simple PDF Editor/, file);
+    assert.doesNotMatch(text, /Kantan/i, file);
+    assert.doesNotMatch(text, /Carmen (Office|Workspace)/, file);
     assert.doesNotMatch(text, /gumroad/i, file);
     assert.doesNotMatch(text, /gmail/i, file);
     assert.doesNotMatch(text, /practical/i, file);
     assert.doesNotMatch(text, /—/, `${file} has an em dash`);
   }
-  assert.match(read('index.html'), /<title>Kantan PDF<\/title>/);
+  assert.match(read('index.html'), /<title>Carmen PDF<\/title>/);
 });
 
 test('About has the website, the email and the licence line', () => {
@@ -124,30 +127,103 @@ test('About has the website, the email and the licence line', () => {
   assert.match(settings, /data-url="https:\/\/captainmunar\.com"/);
   assert.match(settings, /data-url="mailto:hello@captainmunar\.com"/);
   assert.match(settings, /Open source, AGPL-3\.0/);
-  assert.match(settings, /data-url="https:\/\/github\.com\/Trozovka\/simple-pdf-editor-releases"/);
+  assert.match(settings, /data-url="https:\/\/github\.com\/Trozovka\/carmen-pdf">github\.com\/Trozovka\/carmen-pdf</);
 });
 
-test('day and night colour sets hold the agreed colours', () => {
+test('one look only: the agreed colours, no Day and Night choice', () => {
   const css = read('css', 'style.css');
-  const block = (selector) => {
-    const start = css.indexOf(selector);
-    return css.slice(start, css.indexOf('}', start)).toUpperCase();
-  };
-  const day = block(':root[data-theme="day"]');
-  const night = block(':root[data-theme="night"]');
-  const want = (text, name, value) => assert.ok(text.includes(`--${name.toUpperCase()}: ${value}`), `${name} ${value}`);
+  const start = css.indexOf(':root {');
+  const root = css.slice(start, css.indexOf('}', start)).toUpperCase();
+  const want = (name, value) => assert.ok(root.includes(`--${name.toUpperCase()}: ${value}`), `${name} ${value}`);
   [['bg', '#F7F5F0'], ['surface', '#FFFFFF'], ['text', '#1F2A30'], ['muted', '#5A6B73'],
-    ['line', '#D9DEE1'], ['teal', '#00695C'], ['accent', '#E8590C']].forEach(([n, v]) => want(day, n, v));
-  [['bg', '#1E272C'], ['surface', '#263238'], ['text', '#ECEFF1'], ['muted', '#9FB3BD'],
-    ['line', '#37474F'], ['teal', '#4DB6AC'], ['accent', '#FF7043']].forEach(([n, v]) => want(night, n, v));
-  // the look follows the app's own setting, never the system
+    ['line', '#D9DEE1'], ['teal', '#00695C'], ['accent', '#E8590C']].forEach(([n, v]) => want(n, v));
   assert.doesNotMatch(css, /prefers-color-scheme/);
+  assert.doesNotMatch(css, /data-theme|night/i);
+  assert.doesNotMatch(read('index.html'), /data-theme/);
+  assert.doesNotMatch(read('js', 'settings.js'), /theme|Night/);
+  assert.doesNotMatch(read('js', 'app.js'), /theme/i);
+});
+
+test('the top bar shows the given logo at the height of the mock-up', () => {
+  const html = read('index.html');
+  assert.match(html, /<img class="toolbar-brand" src="img\/carmen-pdf-header-on-teal\.svg" alt="Carmen PDF"/);
+  assert.match(read('js', 'settings.js'), /img\/carmen-pdf-header-on-light\.svg/);
+  // the files are the ones handed over, byte for byte
+  for (const name of ['carmen-pdf-header-on-teal.svg', 'carmen-pdf-header-on-light.svg', 'carmen-icon.svg']) {
+    assert.deepEqual(readFileSync(path.join(webDir, 'img', name)),
+      readFileSync(path.join(webDir, '..', 'assets', 'carmen-logo', name)), name);
+  }
+  assert.deepEqual(readFileSync(path.join(webDir, '..', 'assets', 'app.ico')),
+    readFileSync(path.join(webDir, '..', 'assets', 'carmen-logo', 'carmen.ico')));
 });
 
 test('password fields', () => {
   assert.equal(newPasswordProblem('', ''), 'Type a password first.');
   assert.equal(newPasswordProblem('abc', 'abd'), 'The two passwords are not the same.');
   assert.equal(newPasswordProblem('abc', 'abc'), '');
+});
+
+test('typed text: Size N is N points at any width of the page on screen', () => {
+  // an A4 page (595 pt) shown 760, 560 and 1100 pixels wide
+  for (const shownWidth of [760, 560, 1100]) {
+    const scale = 595 / shownWidth;
+    for (const sizePt of [8, 14, 36]) {
+      const obj = { type: 'textbox', text: 'Hello', textLines: ['Hello'], left: 0, top: 0, fontSize: sizePt / scale };
+      assert.ok(Math.abs(objectToOp(obj, 0, scale).font_size - sizePt) < 1e-9);
+      assert.equal(textSizePt(obj, scale), sizePt);
+    }
+  }
+  // a box made bigger by a corner: the size shown is the size saved
+  const scaled = { type: 'textbox', text: 'x', textLines: ['x'], left: 0, top: 0, fontSize: 20, scaleY: 1.5 };
+  assert.equal(textSizePt(scaled, 0.5), 15);
+  assert.equal(objectToOp(scaled, 0, 0.5).font_size, 15);
+});
+
+test('typed text: the lines as wrapped on screen are what is sent', () => {
+  const box = { type: 'textbox', text: 'one two three four', textLines: ['one two', 'three four'],
+    left: 10, top: 20, fontSize: 16 };
+  assert.equal(objectToOp(box, 0, 1).text, 'one two\nthree four');
+  // a plain one-line text (Sign) is sent as typed
+  assert.equal(objectToOp({ ...box, type: 'i-text' }, 0, 1).text, 'one two three four');
+  assert.equal(objectToOp({ type: 'textbox', text: '  ', textLines: ['  '], left: 0, top: 0, fontSize: 12 }, 0, 1), null);
+});
+
+test('typed text: a new box ends before the right edge of the page', () => {
+  assert.deepEqual(newTextBoxPlace(100, 760, 18), { left: 100, width: 654 });
+  // a click at the very edge: the box moves left to make room
+  const near = newTextBoxPlace(750, 760, 18);
+  assert.ok(near.left + near.width <= 760 - 6 + 1e-9 && near.width >= 60);
+  const tiny = newTextBoxPlace(10, 50, 18);
+  assert.ok(tiny.left >= 0 && tiny.left + tiny.width <= 50);
+});
+
+test('typed text: over the edge or not', () => {
+  const base = { left: 100, top: 100, width: 200, height: 40, fontSize: 16, textLines: ['a'], getLineWidth: () => 150 };
+  assert.equal(textIsOverEdge(base, 760, 1075), false);
+  assert.equal(textIsOverEdge({ ...base, left: 650 }, 760, 1075), true);          // 650 + 150 > 760
+  assert.equal(textIsOverEdge({ ...base, left: 600 }, 760, 1075), false);         // the box is wider than its text
+  assert.equal(textIsOverEdge({ ...base, left: 600, scaleX: 1.2 }, 760, 1075), true);
+  assert.equal(textIsOverEdge({ ...base, left: -5 }, 760, 1075), true);
+  assert.equal(textIsOverEdge({ ...base, top: 1060 }, 760, 1075), true);
+  // the empty room under the last line may hang over the lower edge
+  const room = (TEXT_LINE_STEP - TEXT_FIRST_BASELINE) * 16;
+  assert.equal(textIsOverEdge({ ...base, top: 1075 - 40 + room - 0.5 }, 760, 1075), false);
+});
+
+test('the page view and the backend use the same line numbers', () => {
+  const backend = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'app', 'edit_ops.py'), 'utf8');
+  assert.match(backend, /FIRST_BASELINE = 1\.13 \* \(1 - 0\.222\)/);
+  assert.match(backend, /LINE_STEP = 1\.13 \* 1\.16/);
+  assert.ok(Math.abs(TEXT_FIRST_BASELINE - 1.13 * (1 - 0.222)) < 1e-12);
+  assert.ok(Math.abs(TEXT_LINE_STEP - 1.13 * 1.16) < 1e-12);
+});
+
+test('Edit makes a wrapping text box and takes the Size in points', () => {
+  const edit = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'js', 'tools', 'edit.js'), 'utf8');
+  assert.match(edit, /new fabric\.Textbox\('Type here'/);
+  assert.match(edit, /const sizePx = colors\.fontSize \/ entry\.scale;/);
+  assert.match(edit, /fontSize: colors\.fontSize \/ entry\.scale,/);
+  assert.doesNotMatch(edit, /fontSize: colors\.fontSize,/);
 });
 
 test('objectToOp: text', () => {

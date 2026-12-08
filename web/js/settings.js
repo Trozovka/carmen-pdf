@@ -20,10 +20,6 @@ export function onLicenceChanged(fn) {
   listeners.push(fn);
 }
 
-export function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme === 'night' ? 'night' : 'day';
-}
-
 function planLine() {
   if (status.plan === 'pro') return 'Pro is active on this computer';
   if (status.plan === 'trial') return `Free trial of Pro: ${plural(status.trial_days_left, 'day')} left`;
@@ -65,17 +61,26 @@ export function showHowTo() {
     </ol>
     <h3>The tools</h3>
     <ul class="howto-list">
-      <li><strong>Merge PDFs</strong> and <strong>Images to PDF</strong> take several files of their own. Add them, put them in order, press the button.</li>
-      <li><strong>Split / Extract, Reorder, Delete Pages, Rotate</strong> work on the pages of the open PDF. Pages are typed like 1,3,5-8.</li>
-      <li><strong>Edit</strong>: add text, shapes, pictures, highlight, fill forms, add links. Nothing is in the file until you press Save.</li>
+      <li><strong>Merge PDFs</strong> and <strong>Images to PDF</strong> take several files of their own. Add them, put them in order, press the button.
+        Merge can also mix two files page by page: the fronts in one file, the backs in the other.</li>
+      <li><strong>Split / Extract, Reorder, Delete Pages, Rotate</strong> work on the pages of the open PDF. Pages are typed like 1,3,5-8.
+        Split can also make parts not bigger than a size you type (for email), or cut each page in half.</li>
+      <li><strong>Crop</strong>: draw a box on the page, or let the white margins be trimmed. The rest is hidden, not deleted.</li>
+      <li><strong>Sign</strong>: draw your signature once or load a picture of it. It is kept for next time.
+        Click it, click on the page, move it, press Save. Date and Text add the date, your name and rank.</li>
+      <li><strong>Edit</strong>: add text, shapes, pictures, highlight, fill forms, add links. Nothing is in the file until you press Save.
+        The Size of text is in points, the same as in the saved PDF. A long line breaks at the edge of the page; pull the side of the text box to make it narrower.</li>
       <li><strong>Redact</strong>: draw a box and press Save. It removes the text under the box. Open the result and check it before you send it.</li>
-      <li><strong>Compress</strong> makes the file smaller. Pictures in the file lose some quality.</li>
-      <li><strong>Pages to pictures</strong> saves each page as PNG or JPG.</li>
+      <li><strong>Page numbers</strong> writes page numbers and a header or footer line on the pages.</li>
+      <li><strong>Watermark</strong> puts a text like COPY or DRAFT, or a picture, across the pages.</li>
+      <li><strong>Compress</strong> makes the file smaller. Pictures in the file lose some quality. "Black and white (grey)" makes a colour scan much smaller.</li>
+      <li><strong>Flatten</strong> makes filled form fields and notes part of the page, so they can not be changed.</li>
+      <li><strong>Export</strong> saves each page as a picture (PNG, JPG or TIFF), the text as a text file, or the pictures inside the PDF.</li>
       <li><strong>Document details</strong> changes title, author, subject and keywords.</li>
       <li><strong>Add password</strong> and <strong>Remove password</strong>: the file asks for the password when it is opened. To remove it you must type it.</li>
     </ul>
     <h3>Where the results go</h3>
-    <p>Settings &gt; Preferences: the Kantan PDF folder in Documents, beside your own file, or ask each time.
+    <p>Settings &gt; Preferences: the Carmen PDF folder in Documents, beside your own file, or ask each time.
        A file that is already there is never replaced without asking. The new one gets a number, like "report (1).pdf".</p>
     <div class="modal-actions"><button data-close class="primary-btn">Close</button></div>
   `, { wide: true });
@@ -100,7 +105,7 @@ export async function showPreferences() {
   const m = openModal(`
     <h2>Preferences</h2>
     <h3>Where results are saved</h3>
-    ${radio('app_folder', 'In the Kantan PDF folder', escapeHtml(prefs.output_folder || 'Documents'))}
+    ${radio('app_folder', 'In the Carmen PDF folder', escapeHtml(prefs.output_folder || 'Documents'))}
     ${radio('beside_source', 'Beside the file I opened', 'Same folder as your own file. Your file is not replaced.')}
     ${radio('ask', 'Ask each time', 'A Save As window opens for every result.')}
     <h3>Compress</h3>
@@ -110,11 +115,6 @@ export async function showPreferences() {
         <option value="strong" ${prefs.compress_preset === 'strong' ? 'selected' : ''}>Strong (smaller file, lower picture quality)</option>
       </select>
     </label>
-    <h3>Look</h3>
-    <div class="segmented" id="pref-theme">
-      <button data-theme-choice="day" class="${prefs.theme === 'day' ? 'active' : ''}">Day</button>
-      <button data-theme-choice="night" class="${prefs.theme === 'night' ? 'active' : ''}">Night</button>
-    </div>
     <div id="pref-status" class="status-message"></div>
     <div class="modal-actions"><button data-close class="primary-btn">Close</button></div>
   `);
@@ -134,12 +134,6 @@ export async function showPreferences() {
     if (el.checked) save({ output_mode: el.value });
   }));
   m.querySelector('#pref-compress').addEventListener('change', (e) => save({ compress_preset: e.target.value }));
-  m.querySelectorAll('[data-theme-choice]').forEach((btn) => btn.addEventListener('click', async () => {
-    const theme = btn.dataset.themeChoice;
-    applyTheme(theme);
-    m.querySelectorAll('[data-theme-choice]').forEach((b) => b.classList.toggle('active', b === btn));
-    await save({ theme });
-  }));
 }
 
 export function showLicence() {
@@ -148,10 +142,10 @@ export function showLicence() {
     <h2>Licence</h2>
     <p><strong>${planLine()}.</strong></p>
     ${isPro ? '<p>Thank you for buying Pro. Nothing more to do.</p>' : `
-    <p>Free for good: Merge PDFs, Images to PDF, Split / Extract, Reorder, Delete Pages, Rotate, Compress,
-       Pages to pictures, Document details and the password tools.</p>
-    <p>Pro adds the page editor (Edit and Redact): text, shapes, pictures, highlight, redact, forms, links,
-       find and replace. ${escapeHtml(status.price)}. No subscription.</p>
+    <p>Free for good: Merge PDFs, Images to PDF, Split / Extract, Reorder, Delete Pages, Rotate, Crop,
+       Sign with one saved signature, Page numbers, Compress, Flatten, Export, Document details and the password tools.</p>
+    <p>Pro adds the page editor (Edit and Redact), Watermark, and in Sign more saved signatures, initials and
+       stamps (ship stamp, company stamp). ${escapeHtml(status.price)}. No subscription.</p>
     <p>Already bought? Paste the licence key from your purchase email.</p>
     <input type="text" id="licence-key" placeholder="Licence key" spellcheck="false">
     <div id="licence-status" class="status-message"></div>
@@ -192,7 +186,7 @@ export function showLicence() {
 export function showSuggest() {
   const m = openModal(`
     <h2>Suggest an improvement</h2>
-    <p>What should Kantan PDF do better? Something missing, something wrong, something hard to find.</p>
+    <p>What should Carmen PDF do better? Something missing, something wrong, something hard to find.</p>
     <textarea id="suggest-text" maxlength="4000" placeholder="Your suggestion"></textarea>
     <div id="suggest-status" class="status-message"></div>
     <p class="small">"Send by email" opens your own mail program with this text. It goes to the author,
@@ -215,14 +209,14 @@ export function showSuggest() {
 export async function showAbout() {
   const info = await api().get_app_info();
   const m = openModal(`
-    <h2>Kantan PDF</h2>
+    <img class="about-logo" src="img/carmen-pdf-header-on-light.svg" alt="Carmen PDF" width="202" height="32">
     <p>Version ${escapeHtml(info.version)}</p>
     <p>Join, split, tidy and edit PDF files on your own computer. No account. Nothing is uploaded.</p>
     <p>Made by John Winsome Munar, Master Mariner.</p>
     <p>Website: <a href="#" data-url="https://captainmunar.com">https://captainmunar.com</a><br>
        Email: <a href="#" data-url="mailto:hello@captainmunar.com">hello@captainmunar.com</a></p>
     <p>Open source, AGPL-3.0.<br>
-       Source code: <a href="#" data-url="https://github.com/Trozovka/simple-pdf-editor-releases">github.com/Trozovka/simple-pdf-editor-releases</a></p>
+       Source code: <a href="#" data-url="https://github.com/Trozovka/carmen-pdf">github.com/Trozovka/carmen-pdf</a></p>
     <p class="small">Keep your original file until you have checked the result. The program is provided as it is, without warranty.</p>
     <div class="modal-actions"><button data-close class="primary-btn">Close</button></div>
   `);

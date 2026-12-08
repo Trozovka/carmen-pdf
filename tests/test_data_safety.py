@@ -352,5 +352,5 @@ def test_working_copy_is_removed_after_each_job(api, tmp_path):
     assert api.run_export_images("png", 72, "")["ok"]
     assert api.run_delete("9")["ok"] is False
 
-    leftovers = [p.name for p in api.session_dir.rglob("*") if p.is_file()]
+    leftovers = [p.name for p in api.session_dir.rglob("*") if p.is_file() and p.name != "owner.pid"]
     assert leftovers == []

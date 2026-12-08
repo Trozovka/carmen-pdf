@@ -1,10 +1,10 @@
-import { forgetDocument, loadCurrentDocument, getLoadedDocument } from './pdf-view.js';
+import { forgetDocument, loadCurrentDocument, getLoadedDocument, pictureCounts, releasePagePictures } from './pdf-view.js';
 import { fileToBase64 } from './tool-helpers.js';
-import { applyTheme, setupSettings, proAllowed } from './settings.js';
+import { setupSettings, proAllowed } from './settings.js';
 import { closeModal, modalIsOpen, passwordDialog } from './modal.js';
 import { TOOLS, nextStepText, plural, toolIsAvailable } from './util.js';
 
-const APP_NAME = 'Kantan PDF';
+const APP_NAME = 'Carmen PDF';
 
 // Loads a tool's JS only when actually needed, not all of them up front.
 const TOOL_LOADERS = {
@@ -15,6 +15,11 @@ const TOOL_LOADERS = {
   reorder: () => import('./tools/reorder.js'),
   delete: () => import('./tools/delete.js'),
   rotate: () => import('./tools/rotate.js'),
+  crop: () => import('./tools/crop.js'),
+  sign: () => import('./tools/sign.js'),
+  numbers: () => import('./tools/numbers.js'),
+  watermark: () => import('./tools/watermark.js'),
+  flatten: () => import('./tools/flatten.js'),
   compress: () => import('./tools/compress.js'),
   edit: () => import('./tools/edit.js'),
   redact: () => import('./tools/edit.js'),
@@ -117,25 +122,38 @@ function refreshToolButtons() {
   document.getElementById('tool-nav').classList.toggle('no-document', !documentLoaded);
 }
 
-// Leaving the page editor (or opening a different file) with drawn
-// objects that are not saved would lose that work -- ask first.
+// The two tools where the user puts things on the page that are only
+// in the file after Save: the page editor (Edit, Redact) and Sign.
+const PAGE_WORK_TOOLS = ['edit', 'sign'];
+
+function pageWorkModules() {
+  return PAGE_WORK_TOOLS.map((tool) => toolModules[tool]).filter((m) => m && m.hasUnsavedChanges);
+}
+
+// Leaving the page editor or Sign (or opening a different file) with
+// things on the page that are not saved would lose that work: ask first.
 function confirmDiscardUnsavedEdits() {
-  const editModule = toolModules.edit;
-  if (editModule && editModule.hasUnsavedChanges && editModule.hasUnsavedChanges()) {
-    return window.confirm('You have changes in the page editor that are not saved. They will be lost. Continue?');
+  if (pageWorkModules().some((m) => m.hasUnsavedChanges())) {
+    return window.confirm('You have changes on the page that are not saved. They will be lost. Continue?');
   }
   return true;
 }
 
+// Throws away what is on the pages and not saved, in both tools.
+function discardPageWork() {
+  pageWorkModules().forEach((m) => m.discard && m.discard());
+}
+
 // The user agreed to lose what is not saved (or there was nothing).
 // Form fields, links and find and replace are already in the backend's
-// working document, so the backend has to go back too.
-async function discardEditorChanges() {
-  const editModule = toolModules.edit;
-  if (!editModule || !editModule.discard) return;
-  const hadChanges = editModule.hasUnsavedChanges();
-  editModule.discard();
-  if (!hadChanges) return;
+// working document, so the backend has to go back too. What Sign holds
+// is only on the screen.
+async function discardEditorChanges(leaving) {
+  const module = toolModules[leaving];
+  if (!module || !module.discard) return;
+  const hadChanges = module.hasUnsavedChanges();
+  module.discard();
+  if (!hadChanges || leaving !== 'edit') return;
   try {
     await window.pywebview.api.discard_unsaved_changes();
     window.docVersion += 1;
@@ -147,9 +165,10 @@ async function discardEditorChanges() {
 
 async function switchTool(name) {
   if (!toolIsAvailable(name, documentLoaded)) name = 'home';
-  const leavingEditor = panelOf(activeTool) === 'edit' && panelOf(name) !== 'edit';
-  if (leavingEditor && !confirmDiscardUnsavedEdits()) return;
-  if (leavingEditor) await discardEditorChanges();
+  const from = panelOf(activeTool);
+  const leavingPageWork = PAGE_WORK_TOOLS.includes(from) && panelOf(name) !== from;
+  if (leavingPageWork && !confirmDiscardUnsavedEdits()) return;
+  if (leavingPageWork) await discardEditorChanges(from);
 
   activeTool = name;
   lastResult = null;
@@ -158,13 +177,26 @@ async function switchTool(name) {
   const panelId = `panel-${panelOf(name)}`;
   document.querySelectorAll('.tool-panel').forEach((panel) => {
     panel.classList.toggle('active', panel.id === panelId);
+    // A panel that is not shown gives its page pictures back. Every
+    // tool builds its panel again when it is opened.
+    if (panel.id !== panelId && panel.firstChild) {
+      releasePagePictures(panel);
+      panel.replaceChildren();
+    }
   });
   const module = await ensureToolLoaded(name);
   if (module && module.activate) {
-    await module.activate(document.getElementById(panelId), name);
+    try {
+      await module.activate(document.getElementById(panelId), name);
+    } catch (err) {
+      // The user went on to another tool while this one was still
+      // building: its panel was emptied under it. Nothing to show.
+      if (activeTool === name) throw err;
+    }
   }
 }
 window.switchTool = switchTool;
+window.__pictureCounts = pictureCounts;
 
 async function refreshCurrentFileIndicator() {
   const info = await window.pywebview.api.get_document_info();
@@ -228,7 +260,7 @@ async function finishOpening(result) {
     showToast(result.error || 'Could not open that file.', true);
     return;
   }
-  if (toolModules.edit && toolModules.edit.discard) toolModules.edit.discard();
+  discardPageWork();
   lastResult = null;
   await notifyDocumentChanged();
 }
@@ -295,7 +327,7 @@ window.openFileViaBrowse = openFileViaBrowse;
 
 async function closeFile() {
   if (!confirmDiscardUnsavedEdits()) return;
-  if (toolModules.edit && toolModules.edit.discard) toolModules.edit.discard();
+  discardPageWork();
   const r = await window.pywebview.api.close_document();
   if (!r.ok) {
     showToast(r.error, true);
@@ -355,11 +387,6 @@ async function init() {
   }, 20000);
 
   try {
-    try {
-      applyTheme((await window.pywebview.api.get_preferences()).theme);
-    } catch {
-      // the Day look stays
-    }
     setupToolbar();
     await setupSettings(checkForUpdates);
     setupGlobalDragAndDrop();

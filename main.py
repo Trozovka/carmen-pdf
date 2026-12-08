@@ -1,4 +1,4 @@
-"""Entry point for Kantan PDF."""
+"""Entry point for Carmen PDF."""
 import logging
 import mimetypes
 import os
@@ -50,14 +50,14 @@ def _warn_if_slow_to_load(loaded, timeout: float = 25.0) -> None:
         log_path = license_mod.app_data_dir() / "app.log"
         ctypes.windll.user32.MessageBoxW(
             0,
-            "Kantan PDF is taking much longer than expected to start.\n\n"
+            "Carmen PDF is taking much longer than expected to start.\n\n"
             "This usually means the Microsoft Edge WebView2 Runtime is missing "
             "or blocked on this computer.\n\n"
             "Try installing it from:\n"
             "https://developer.microsoft.com/microsoft-edge/webview2/\n\n"
             "If that doesn't fix it, send this log file to support:\n"
             f"{log_path}",
-            "Kantan PDF - Slow Startup",
+            "Carmen PDF - Slow Startup",
             0x30,  # MB_ICONWARNING
         )
     except Exception:
@@ -105,7 +105,12 @@ def _exit_when_idle(api, grace: float = 4.0, max_wait: float = MAX_WAIT_FOR_RUNN
     time.sleep(grace)
     if api._lock.acquire(timeout=max_wait):
         api._lock.release()
+        try:
+            api.shutdown()  # closes the document and removes the session's temp folder
+        except Exception:
+            log.exception("tidying up at the end failed")
     else:
+        # the folder is removed at the next start (Api.clean_old_sessions)
         log.error("A job was still running %ss after the window closed -- ending anyway.", max_wait)
     exit_fn(0)
 
@@ -121,10 +126,10 @@ def _force_exit_soon(api) -> None:
 
 def _dev_show(window) -> None:
     """For the author's own screen pictures only: with the variable
-    KANTAN_PDF_SHOW set (a tool name, or menu / howto / preferences /
+    CARMEN_PDF_SHOW set (a tool name, or menu / howto / preferences /
     licence / suggest / about) the app opens straight on that screen.
     Unset = nothing happens."""
-    what = os.environ.get("KANTAN_PDF_SHOW", "").strip().lower()
+    what = os.environ.get("CARMEN_PDF_SHOW", "").strip().lower()
     if not what.isalpha():
         return
 
@@ -147,17 +152,20 @@ def _dev_show(window) -> None:
 
 def main():
     _setup_logging()
-    log.info("Starting Kantan PDF %s", getattr(sys, "frozen", False) and "(frozen)" or "(dev)")
+    log.info("Starting Carmen PDF %s", getattr(sys, "frozen", False) and "(frozen)" or "(dev)")
 
     api = Api()
+    threading.Thread(target=api.clean_old_sessions, daemon=True).start()
     # Free and Pro are one program: it always opens. The licence key is
     # entered inside the app (Settings > Licence), never at the door.
     log.info("licence status = %s", license_mod.status())
+    # A shop licence 30 days old or more is renewed quietly; never blocks.
+    license_mod.start_quiet_renewal()
 
     window_width, window_height = window_size.initial_size()
     log.info("window size = %s x %s", window_width, window_height)
     main_window = webview.create_window(
-        "Kantan PDF",
+        "Carmen PDF",
         str(_resource_path("web", "index.html")),
         js_api=api,
         width=window_width,

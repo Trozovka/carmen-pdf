@@ -3,5 +3,5 @@ matching entry in https://github.com/Trozovka/app-versions (versions.json)
 alongside it -- see app/update_check.py for why that separate public repo
 exists and how the two stay in sync."""
 
-APP_NAME = "Kantan PDF"
-APP_VERSION = "2.0.0"
+APP_NAME = "Carmen PDF"
+APP_VERSION = "2.1.0"

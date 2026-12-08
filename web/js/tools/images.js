@@ -5,6 +5,9 @@ import { escapeHtml } from '../util.js';
 const EXTENSIONS = ['.png', '.jpg', '.jpeg', '.bmp', '.gif', '.tif', '.tiff', '.webp'];
 let files = []; // { path, name }
 let panelRef = null;
+// The list as it was before the last Remove or Clear, for Undo.
+let listBefore = null;
+let dropsRunning = 0; // dropped files being copied right now
 
 function template() {
   return `
@@ -21,6 +24,7 @@ function template() {
       </label>
       <button id="images-run-btn" class="primary-btn" disabled>Make PDF</button>
       <button id="images-clear-btn">Clear list</button>
+      <button id="images-undo-btn" class="hidden">Undo</button>
     </div>
     <div id="images-status" class="status-message"></div>
     <div id="images-file-list" class="merge-file-list"></div>
@@ -30,6 +34,12 @@ function template() {
 function renderList() {
   const listEl = panelRef.querySelector('#images-file-list');
   listEl.innerHTML = '';
+  // Copies of dropped files that are in no list any more (not in this
+  // one and not in the one Undo brings back) are deleted from the temp folder.
+  if (!dropsRunning) {
+    const keep = [...files, ...(listBefore || [])].map((f) => f.path);
+    window.pywebview.api.forget_uploads('image', keep).catch(() => {});
+  }
   if (files.length === 0) {
     listEl.innerHTML = '<div class="list-empty">No pictures yet. Press "Add pictures" or drag picture files in here.</div>';
   }
@@ -45,12 +55,14 @@ function renderList() {
       <button class="remove-btn">Remove</button>
     `;
     row.querySelector('.remove-btn').addEventListener('click', () => {
+      listBefore = files.slice();
       files.splice(index, 1);
       renderList();
     });
     listEl.appendChild(row);
   });
   panelRef.querySelector('#images-run-btn').disabled = files.length < 1;
+  panelRef.querySelector('#images-undo-btn').classList.toggle('hidden', !listBefore);
 
   let dragIndex = null;
   listEl.querySelectorAll('.merge-file-row').forEach((row) => {
@@ -76,6 +88,7 @@ async function handleDrop(fileList) {
   if (!panelRef) return;
   const statusEl = panelRef.querySelector('#images-status');
   const problems = [];
+  dropsRunning += 1;
   for (const file of fileList) {
     setStatus(statusEl, `Reading ${file.name}...`);
     const result = await window.pywebview.api.save_temp_image(file.name, await fileToBase64(file));
@@ -85,6 +98,7 @@ async function handleDrop(fileList) {
     }
     files.push({ path: result.path, name: file.name });
   }
+  dropsRunning -= 1;
   setStatus(statusEl, problems.join('\n'), problems.length > 0);
   renderList();
 }
@@ -112,9 +126,16 @@ function activate(panelEl) {
   });
   panelEl.querySelector('#images-run-btn').addEventListener('click', run);
   panelEl.querySelector('#images-clear-btn').addEventListener('click', () => {
+    if (files.length) listBefore = files.slice();
     files = [];
     renderList();
     setStatus(panelRef.querySelector('#images-status'), '');
+  });
+  panelEl.querySelector('#images-undo-btn').addEventListener('click', () => {
+    if (!listBefore) return;
+    files = listBefore;
+    listBefore = null;
+    renderList();
   });
 }
 

@@ -43,6 +43,7 @@ export async function loadCurrentDocument() {
 export function forgetDocument() {
   if (currentPdfDoc) currentPdfDoc.destroy().catch(() => {});
   currentPdfDoc = null;
+  releasePagePictures(null);
 }
 
 export function getLoadedDocument() {
@@ -67,7 +68,48 @@ export async function renderPageToCanvas(pageNumber, canvas, targetWidth) {
 
   const ctx = canvas.getContext('2d');
   await page.render({ canvasContext: ctx, viewport }).promise;
+  // The picture is on the canvas now. What pdf.js keeps of the page
+  // (its drawing list, decoded pictures) is given back; in a long
+  // document that is most of the memory.
+  try {
+    page.cleanup();
+  } catch {
+    // another drawing of the same page is still running: it cleans up later
+  }
   return { cssWidth: targetWidth, cssHeight: viewport.height / dpr };
+}
+
+// --- giving memory back ---------------------------------------------------------
+// A page picture is a <canvas>; its memory is held until the browser
+// gets round to it, and a page watcher (see watchNearView) keeps every
+// box it watches alive for as long as it is not stopped. Before 2.1.0
+// was finished neither was released: each newly opened document left
+// the page pictures of the one before in memory.
+
+const liveWatchers = new Set(); // { observer, elements }
+
+// Stops the page watchers that belong to `rootEl` (or to boxes that are
+// no longer on the page) and frees the memory of every canvas in it.
+export function releasePagePictures(rootEl) {
+  for (const watcher of [...liveWatchers]) {
+    const first = watcher.elements[0];
+    if (!first || !first.isConnected || (rootEl && rootEl.contains(first))) {
+      watcher.observer.disconnect();
+      liveWatchers.delete(watcher);
+    }
+  }
+  if (!rootEl) return;
+  rootEl.querySelectorAll('canvas').forEach((canvas) => {
+    canvas.width = 0;
+    canvas.height = 0;
+  });
+}
+
+// For checks: how many page watchers and canvases with a picture are alive.
+export function pictureCounts() {
+  let pixels = 0;
+  document.querySelectorAll('canvas').forEach((c) => { pixels += c.width * c.height; });
+  return { watchers: liveWatchers.size, canvases: document.querySelectorAll('canvas').length, megapixels: pixels / 1e6 };
 }
 
 export async function getPageCount() {
@@ -92,7 +134,14 @@ export function watchNearView(elements, onNear, margin = 400) {
     }
   }, { root, rootMargin: `${margin}px` });
   elements.forEach((el) => observer.observe(el));
-  return observer;
+  const watcher = { observer, elements };
+  liveWatchers.add(watcher);
+  return {
+    disconnect() {
+      observer.disconnect();
+      liveWatchers.delete(watcher);
+    },
+  };
 }
 
 // Fills `listEl` with one captioned box per page. Each page picture is
@@ -100,6 +149,7 @@ export function watchNearView(elements, onNear, margin = 400) {
 // lets a tool add its own behaviour (Reorder makes the boxes draggable).
 export async function buildPageGrid(listEl, { thumbWidth = 150, decorate = null } = {}) {
   if (listEl._pageObserver) listEl._pageObserver.disconnect();
+  releasePagePictures(listEl);
   listEl.innerHTML = '';
   const doc = currentPdfDoc;
   if (!doc) return;
@@ -145,6 +195,7 @@ export async function buildPageGrid(listEl, { thumbWidth = 150, decorate = null 
 
 // The shared "here is your document" preview used by several tools.
 export async function renderPageThumbnails(container, thumbWidth = 150) {
+  releasePagePictures(container);
   container.innerHTML = '';
   if (!currentPdfDoc) return;
   const list = document.createElement('div');

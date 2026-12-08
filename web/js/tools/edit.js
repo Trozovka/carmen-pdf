@@ -1,7 +1,8 @@
 import { emptyStateHtml, fileToBase64, finishJob, isDocumentLoaded, runJob, setStatus } from '../tool-helpers.js';
 import { getLicenceStatus, onLicenceChanged, proAllowed, showLicence } from '../settings.js';
 import { confirmDialog } from '../modal.js';
-import { collectOps, createRenderQueue, plural } from '../util.js';
+import { releasePagePictures } from '../pdf-view.js';
+import { collectOps, createRenderQueue, newTextBoxPlace, plural, TEXT_FIRST_BASELINE, textIsOverEdge, textSizePt } from '../util.js';
 
 let panelRef = null;
 let activeMode = 'select'; // 'select' | 'text' | 'rectangle' | 'ellipse' | 'image' | 'redact' | 'eraser' | 'edit-text' | 'form-field' | 'link'
@@ -43,7 +44,7 @@ function template() {
             <option value="Courier">Courier</option>
           </select>
         </label>
-        <label>Size <input type="number" id="edit-font-size" value="16" min="6" max="96" style="width:56px"></label>
+        <label title="Letter size in points, as in the saved PDF">Size <input type="number" id="edit-font-size" value="12" min="4" max="144" step="0.5" style="width:56px"></label>
         <label>Colour <input type="color" id="edit-text-color" value="#000000"></label>
         <label><input type="checkbox" id="edit-font-bold"> Bold</label>
         <label><input type="checkbox" id="edit-font-italic"> Italic</label>
@@ -99,6 +100,7 @@ function template() {
       <div class="edit-tool-group">
         <button id="edit-save-btn" class="primary-btn">Save</button>
       </div>
+      <div id="edit-status" class="status-message"></div>
     </div>
     <div class="edit-subtoolbar" id="edit-find-replace-bar">
       <div class="edit-tool-group">
@@ -109,7 +111,6 @@ function template() {
       </div>
     </div>
     <input type="file" id="edit-image-input" accept="image/*" class="hidden">
-    <div id="edit-status" class="status-message"></div>
     <div id="edit-pages"></div>
   `;
 }
@@ -157,6 +158,12 @@ function disposePages() {
     }
   });
   pageEntries = [];
+  // the page pictures give their memory back now, not some time later
+  const pages = panelRef && panelRef.querySelector('#edit-pages');
+  if (pages) {
+    releasePagePictures(pages);
+    pages.replaceChildren();
+  }
 }
 
 // Throws away what is drawn and not saved (the user has agreed, or the
@@ -315,6 +322,14 @@ async function setUpPage(wrap, targetWidth, renderPageToCanvas) {
     dirty = true;
     if (e && e.target) lockObject(e.target);
   });
+  fabricCanvas.on('selection:created', (e) => showSizeOfSelection(e.selected && e.selected[0], entry));
+  fabricCanvas.on('selection:updated', (e) => showSizeOfSelection(e.selected && e.selected[0], entry));
+  fabricCanvas.on('object:modified', (e) => {
+    dirty = true;
+    showSizeOfSelection(e.target, entry);
+    warnIfOverEdge(e.target, entry);
+  });
+  fabricCanvas.on('text:changed', (e) => warnIfOverEdge(e.target, entry));
   applyModeToCanvas(fabricCanvas);
   wrap.classList.add('ready');
 
@@ -470,7 +485,8 @@ const CSS_FONT_FAMILIES = {
 function currentColors() {
   return {
     fontFamily: panelRef.querySelector('#edit-font-family').value,
-    fontSize: Number(panelRef.querySelector('#edit-font-size').value) || 16,
+    // PDF points. On the page one point is 1 / entry.scale pixels.
+    fontSize: Math.min(144, Math.max(4, Number(panelRef.querySelector('#edit-font-size').value) || 12)),
     textColor: panelRef.querySelector('#edit-text-color').value,
     bold: panelRef.querySelector('#edit-font-bold').checked,
     italic: panelRef.querySelector('#edit-font-italic').checked,
@@ -588,10 +604,17 @@ function wireCanvasInteractions(fabricCanvas, pageIndex, entry) {
 
     if (activeMode === 'text') {
       const colors = currentColors();
-      const textbox = new fabric.IText('Type here', {
-        left: pointer.x,
+      // The Size is in PDF points, so the letters are the same part of
+      // the page at any window width. The box ends at the right edge
+      // of the page: a long line breaks there, and the file is written
+      // with the same line breaks (see objectToOp).
+      const sizePx = colors.fontSize / entry.scale;
+      const box = newTextBoxPlace(pointer.x, fabricCanvas.getWidth(), sizePx);
+      const textbox = new fabric.Textbox('Type here', {
+        left: box.left,
         top: pointer.y,
-        fontSize: colors.fontSize,
+        width: box.width,
+        fontSize: sizePx,
         fill: colors.textColor,
         fontFamily: CSS_FONT_FAMILIES[colors.fontFamily] || CSS_FONT_FAMILIES.Helvetica,
         fontWeight: colors.bold ? 'bold' : 'normal',
@@ -860,7 +883,8 @@ function startEditingExistingSpan(fabricCanvas, entry, pointer) {
 
   const textbox = new fabric.IText(span.text, {
     left: span.origin[0] / entry.scale,
-    top: span.origin[1] / entry.scale - span.font_size / entry.scale,
+    // the first baseline of a text box is this far under its top
+    top: (span.origin[1] - span.font_size * TEXT_FIRST_BASELINE) / entry.scale,
     fontSize: span.font_size / entry.scale,
     fill: span.color,
     fontFamily: 'Helvetica, Arial, sans-serif',
@@ -969,24 +993,68 @@ function setupToolbar() {
 
 }
 
+function isTextObject(obj) {
+  return Boolean(obj) && (obj.type === 'i-text' || obj.type === 'textbox');
+}
+
+function activeText() {
+  for (const entry of pageEntries) {
+    const obj = entry.fabricCanvas.getActiveObject();
+    if (isTextObject(obj)) return { obj, entry };
+  }
+  return null;
+}
+
 function applyTextPropsToSelection() {
-  const active = pageEntries
-    .map(({ fabricCanvas }) => fabricCanvas.getActiveObject())
-    .find((obj) => obj && obj.type === 'i-text');
-  if (!active) return;
+  const found = activeText();
+  if (!found) return;
+  const { obj: active, entry } = found;
 
   const colors = currentColors();
   active.set({
     fontFamily: CSS_FONT_FAMILIES[colors.fontFamily] || CSS_FONT_FAMILIES.Helvetica,
-    fontSize: colors.fontSize,
+    // A box that was made bigger by a corner keeps its width; the
+    // letters get exactly the typed size.
+    width: active.width * (active.scaleX || 1),
+    scaleX: 1,
+    scaleY: 1,
+    fontSize: colors.fontSize / entry.scale,
     fill: colors.textColor,
     fontWeight: colors.bold ? 'bold' : 'normal',
     fontStyle: colors.italic ? 'italic' : 'normal',
   });
   active.customFontFamily = colors.fontFamily;
+  active.setCoords();
   active.canvas.requestRenderAll();
   dirty = true;
+  warnIfOverEdge(active, entry);
 }
+
+// The Size field shows the size of the text that is selected, in
+// points, also after the box was made bigger or smaller by a corner.
+function showSizeOfSelection(obj, entry) {
+  if (!isTextObject(obj) || !panelRef) return;
+  const field = panelRef.querySelector('#edit-font-size');
+  if (field) field.value = String(textSizePt(obj, entry.scale));
+}
+
+// Text over an edge of the page is not written by Save. Say so while
+// the user can still see why, not only when Save refuses.
+function warnIfOverEdge(obj, entry) {
+  if (!isTextObject(obj) || !panelRef) return;
+  const status = panelRef.querySelector('#edit-status');
+  if (!status) return;
+  const canvas = entry.fabricCanvas;
+  if (textIsOverEdge(obj, canvas.getWidth(), canvas.getHeight())) {
+    obj.customOverEdge = true;
+    setStatus(status, OVER_EDGE_TEXT, true);
+  } else if (obj.customOverEdge) {
+    obj.customOverEdge = false;
+    if (status.textContent === OVER_EDGE_TEXT) setStatus(status, '');
+  }
+}
+
+const OVER_EDGE_TEXT = 'This text goes over the edge of the page. Move it, or make its box narrower. Save does not write text outside the page.';
 
 async function runFindAndReplace() {
   const status = () => panelRef.querySelector('#edit-replace-status');
@@ -1118,12 +1186,31 @@ window.__editDebug = {
     entry.fabricCanvas.add(shape);
     return true;
   },
+  // Ends typing and takes the selection frame away (for pictures of the page).
+  deselect: () => {
+    pageEntries.forEach(({ fabricCanvas }) => {
+      const active = fabricCanvas.getActiveObject();
+      if (active && active.isEditing) active.exitEditing();
+      fabricCanvas.discardActiveObject();
+      fabricCanvas.requestRenderAll();
+    });
+    return true;
+  },
   objectCounts: () => pageEntries.map(({ fabricCanvas }) => fabricCanvas.getObjects().length),
   objectTypes: () => pageEntries.flatMap(({ fabricCanvas }) => fabricCanvas.getObjects().map((o) => o.type)),
+  // Every text on the pages: where it is, its size in points, its lines as shown.
+  texts: () => pageEntries.flatMap(({ pageIndex, fabricCanvas, scale }) => fabricCanvas.getObjects()
+    .filter(isTextObject).map((o) => ({
+      page: pageIndex, type: o.type, scale, left: o.left, top: o.top,
+      width: o.width * (o.scaleX || 1), height: o.height * (o.scaleY || 1),
+      sizePt: textSizePt(o, scale), sizePx: o.fontSize * (o.scaleY || 1),
+      lines: (o.textLines || []).slice(), pageWidth: fabricCanvas.getWidth(), pageHeight: fabricCanvas.getHeight(),
+      overEdge: textIsOverEdge(o, fabricCanvas.getWidth(), fabricCanvas.getHeight()),
+    }))),
   setActiveObjectText: (newText) => {
     for (const { fabricCanvas } of pageEntries) {
       const active = fabricCanvas.getActiveObject();
-      if (active && active.type === 'i-text') {
+      if (isTextObject(active)) {
         active.exitEditing();
         active.set('text', newText);
         fabricCanvas.requestRenderAll();
