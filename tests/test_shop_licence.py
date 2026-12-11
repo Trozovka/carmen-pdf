@@ -191,12 +191,15 @@ def test_old_token_is_renewed_and_saved(setup):
     (403, {"error": "revoked", "message": "This licence is no longer active."}),
     (409, {"error": "seat", "message": "This device was released. Activate again."}),
 ])
-def test_refunded_or_released_licence_switches_pro_off(setup, code, data):
+def test_refunded_or_released_licence_switches_pro_off_at_the_next_start(setup, code, data):
     d, _, answers = setup
     _save(d, make_token(iat=time.time() - 40 * 86400))
     assert license_mod.has_valid_local_activation() is True
     answers["/api/renew"] = {"ok": True, "status": code, "data": data}
-    assert license_mod.renew_quietly() == "removed"
+    assert license_mod.renew_quietly() == "ended"
+    # never in the middle of a session
+    assert license_mod.has_valid_local_activation() is True
+    assert license_mod.begin_session()
     assert _record(d) is None
     assert license_mod.has_valid_local_activation() is False
 
@@ -219,7 +222,10 @@ def test_background_renewal_never_raises(setup, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("anything")
     monkeypatch.setattr(license_mod, "renew_quietly", boom)
-    license_mod.start_quiet_renewal().join(5)
+    monkeypatch.setattr(license_mod, "check_quietly", boom)
+    t = license_mod.start_quiet_renewal(first_wait=0, rounds=1)
+    t.join(5)
+    assert not t.is_alive()
 
 
 def test_worker_only_calls_the_three_licence_server_paths(monkeypatch):

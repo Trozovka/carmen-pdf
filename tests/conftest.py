@@ -35,6 +35,15 @@ def isolated_output_folder(tmp_path, monkeypatch):
     monkeypatch.delenv(output_paths.DOCUMENTS_OVERRIDE_VARIABLE, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def windows_update_entry(monkeypatch):
+    """The tests of the update check describe the Windows program, also
+    when they run on Linux. tests/test_linux.py sets this back itself."""
+    from app import update_check
+
+    monkeypatch.setattr(update_check, "LINUX", False)
+
+
 @pytest.fixture
 def make_pdf(tmp_path):
     """Factory fixture: make_pdf(name, page_count) -> str path to a

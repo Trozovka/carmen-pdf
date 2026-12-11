@@ -11,9 +11,9 @@
 ; old one is replaced) and not as a second program. Never change it.
 AppId={{2F1E7E2A-6C6B-4B0A-9B2C-9C6E2E9F6B10}}
 AppName=Carmen PDF
-AppVersion=2.1.0
+AppVersion=2.2.0
 ; shown in the file details of the installer itself
-VersionInfoVersion=2.1.0.0
+VersionInfoVersion=2.2.0.0
 VersionInfoProductName=Carmen PDF
 AppPublisher=John Winsome Munar
 AppPublisherURL=https://captainmunar.com

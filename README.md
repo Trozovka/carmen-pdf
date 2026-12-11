@@ -29,6 +29,16 @@ named `CarmenPDFSetup.exe`. If Windows shows "Windows protected your
 PC", press More info, then Run anyway. `SHA256.txt` beside it holds the
 checksum of the file.
 
+## New in 2.2.0
+
+- One computer per licence key. Enter the key on a new computer and the
+  program asks if the licence should move there ("Move it here"), up to
+  3 times a year. Settings > Licence has "Move to another computer".
+- Pro works 12 months offline; the licence screen warns 60 days before.
+- A quiet daily check when online. It never blocks opening or saving
+  and never ends Pro in the middle of your work.
+- "Lost your key?" line in Settings > Licence.
+
 ## How to use it
 
 1. Run `CarmenPDFSetup.exe` and start Carmen PDF.
@@ -163,9 +173,34 @@ The program always opens. There is no key screen at the door.
 
 To unlock Pro: Settings > Licence, paste the licence key from your
 purchase email, press "Unlock Pro". The key is checked once over the
-internet and tied to that computer. After that Pro works offline. A key
-already used on one computer is refused on a second one. A licence
-problem never stops the program: it falls back to Free.
+internet and tied to that computer. After that Pro works offline. A
+licence problem never stops the program: it falls back to Free.
+
+Licence rules (the same in TrimStab, PassPlan, Carmen PDF and Carmen
+Resizer):
+
+- One computer. Move it to a new computer yourself, up to 3 times a
+  year (at least 30 days apart). On the new computer enter the key: the
+  program asks "Move it here". Or on the old computer: Settings >
+  Licence > Move to another computer. More than that: write to
+  hello@captainmunar.com with your key.
+- Pro works 12 months offline. From 60 days before the end the licence
+  screen says "Pro needs to go online once in the next N days." Work is
+  never blocked.
+- When online, the program checks once a day, in the background, that
+  the licence is still active. It sends only the licence key and a
+  scrambled code made from this computer's ID (a SHA-256 of the Windows
+  MachineGuid, never the ID itself). Pro ends only when the server
+  clearly answers that the licence was refunded or moved to another
+  computer, and then only from the next start of the program. No
+  answer, an error or a blocked line changes nothing.
+- Lost your key? On captainmunar.com press "Send email in case you lost
+  your keys" (link in Settings > Licence).
+- Nothing the program writes into your PDF files carries your name or
+  email.
+- Test builds only: started with the variable
+  `CARMEN_LICENCE_SERVER=sandbox` the program talks to the sandbox copy
+  of the licence server. Without it, always the live server.
 
 The licence code (`app/license.py`) checks keys the same way as in
 1.1.0 and 2.0.0, so a key that was bought before keeps working. The

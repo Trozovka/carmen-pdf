@@ -1,7 +1,7 @@
 // Settings (the gear, top right): How to use, Preferences, Licence,
 // Check for updates, Suggest an improvement, About. Also keeps the plan
 // tag in the top bar and the PRO tags in the tool list up to date.
-import { closeModal, openModal } from './modal.js';
+import { closeModal, confirmDialog, openModal } from './modal.js';
 import { escapeHtml, plural } from './util.js';
 
 const api = () => window.pywebview.api;
@@ -32,6 +32,8 @@ export async function refreshLicence() {
   } catch {
     // keep the last known status
   }
+  // Pro ended at this start (refunded, or now on another computer): one line, once.
+  if (status.start_notice) window.showToast(status.start_notice);
   const tag = document.getElementById('plan-tag');
   tag.textContent = status.plan === 'pro' ? 'Pro' : status.plan === 'trial'
     ? `Pro trial: ${plural(status.trial_days_left, 'day')} left` : 'Free version';
@@ -136,47 +138,93 @@ export async function showPreferences() {
   m.querySelector('#pref-compress').addEventListener('change', (e) => save({ compress_preset: e.target.value }));
 }
 
-export function showLicence() {
+// The quiet lines of the licence screen (offline allowance, renew, Pro ended).
+function licenceLines() {
+  const lines = [status.offline_line, status.renew_line, status.notice].filter(Boolean);
+  return lines.map((t) => `<p>${escapeHtml(t)}</p>`).join('');
+}
+
+function lostKeyLine() {
+  return `<p class="small">Lost your key? On <a href="#" data-url="${escapeHtml(status.lost_key_url || '')}">captainmunar.com</a>
+    press "${escapeHtml(status.lost_key_button || '')}".</p>`;
+}
+
+async function moveAway() {
+  const yes = await confirmDialog(status.release_title, status.release_text, 'Move', 'Cancel');
+  if (!yes) { showLicence(); return; }
+  let r;
+  try { r = await api().move_licence_away(); } catch { r = { ok: false, error: 'The key could not be checked. Please try again.' }; }
+  await refreshLicence();
+  if (r.ok) { window.showToast(r.message); showLicence(); return; }
+  showLicence({ error: r.error });
+}
+
+async function activateKey(key, out, btn) {
+  btn.disabled = true;
+  out.classList.remove('error');
+  out.textContent = 'Checking the key...';
+  let r;
+  try { r = await api().activate_licence(key, false); } catch { r = { ok: false, error: 'The key could not be checked. Please try again.' }; }
+  if (r.ask_move) {
+    // Active on another computer: ask before moving it here.
+    const yes = await confirmDialog('Licence', r.question, r.yes, r.no);
+    if (!yes) { showLicence({ key }); return; }
+    try { r = await api().activate_licence(key, true); } catch { r = { ok: false, error: 'The key could not be checked. Please try again.' }; }
+    if (!r.ok) { showLicence({ key, error: r.error }); return; }
+  }
+  btn.disabled = false;
+  if (!r.ok) { out.classList.add('error'); out.textContent = r.error; return; }
+  await refreshLicence();
+  closeModal();
+  window.showToast('Pro is unlocked on this computer.');
+}
+
+export function showLicence(opts) {
+  // Also called straight from click handlers (opts is then the event).
+  const { key = '', error = '' } = opts && !(opts instanceof Event) ? opts : {};
   const isPro = status.plan === 'pro';
   const m = openModal(`
     <h2>Licence</h2>
     <p><strong>${planLine()}.</strong></p>
-    ${isPro ? '<p>Thank you for buying Pro. Nothing more to do.</p>' : `
+    ${licenceLines()}
+    ${isPro ? `<p>Thank you for buying Pro. Nothing more to do.</p>
+    <div id="licence-status" class="status-message${error ? ' error' : ''}">${escapeHtml(error)}</div>
+    <p class="small">${escapeHtml(status.privacy_line || '')}</p>` : `
     <p>Free for good: Merge PDFs, Images to PDF, Split / Extract, Reorder, Delete Pages, Rotate, Crop,
        Sign with one saved signature, Page numbers, Compress, Flatten, Export, Document details and the password tools.</p>
     <p>Pro adds the page editor (Edit and Redact), Watermark, and in Sign more saved signatures, initials and
        stamps (ship stamp, company stamp). ${escapeHtml(status.price)}. No subscription.</p>
     <p>Already bought? Paste the licence key from your purchase email.</p>
     <input type="text" id="licence-key" placeholder="Licence key" spellcheck="false">
-    <div id="licence-status" class="status-message"></div>
-    <p class="small">The key is checked once over the internet. After that Pro works offline.</p>`}
+    ${lostKeyLine()}
+    <div id="licence-status" class="status-message${error ? ' error' : ''}">${escapeHtml(error)}</div>
+    <p class="small">The key is checked once over the internet. After that Pro works offline.
+       ${escapeHtml(status.privacy_line || '')}</p>`}
     <div class="modal-actions">
       <button data-close>Close</button>
+      ${isPro && status.can_move_away ? '<button id="licence-move">Move to another computer</button>' : ''}
       ${isPro ? '' : '<button id="licence-buy">Buy Pro</button><button id="licence-activate" class="primary-btn">Unlock Pro</button>'}
     </div>
   `);
-  if (isPro) return;
+  wireLinks(m);
+  if (isPro) {
+    const move = m.querySelector('#licence-move');
+    if (move) move.addEventListener('click', moveAway);
+    return;
+  }
   const input = m.querySelector('#licence-key');
+  input.value = key;
   const out = m.querySelector('#licence-status');
   const btn = m.querySelector('#licence-activate');
   m.querySelector('#licence-buy').addEventListener('click', async () => {
     const r = await api().open_external_url(status.buy_url);
     if (!r.ok) window.showToast(r.error, true);
   });
-  const run = async () => {
-    const key = input.value.trim();
-    out.classList.toggle('error', !key);
-    if (!key) { out.textContent = 'Please enter your licence key.'; return; }
-    btn.disabled = true;
-    out.classList.remove('error');
-    out.textContent = 'Checking the key...';
-    let r;
-    try { r = await api().activate_licence(key); } catch { r = { ok: false, error: 'The key could not be checked. Please try again.' }; }
-    btn.disabled = false;
-    if (!r.ok) { out.classList.add('error'); out.textContent = r.error; return; }
-    await refreshLicence();
-    closeModal();
-    window.showToast('Pro is unlocked on this computer.');
+  const run = () => {
+    const k = input.value.trim();
+    out.classList.toggle('error', !k);
+    if (!k) { out.textContent = 'Please enter your licence key.'; return; }
+    activateKey(k, out, btn);
   };
   btn.addEventListener('click', run);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });

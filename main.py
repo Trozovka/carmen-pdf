@@ -154,12 +154,17 @@ def main():
     _setup_logging()
     log.info("Starting Carmen PDF %s", getattr(sys, "frozen", False) and "(frozen)" or "(dev)")
 
+    # A licence the server ended in an earlier session switches off now,
+    # at the start, never in the middle of a session.
+    ended_line = license_mod.begin_session()
     api = Api()
+    api.start_notice = ended_line or ""
     threading.Thread(target=api.clean_old_sessions, daemon=True).start()
     # Free and Pro are one program: it always opens. The licence key is
     # entered inside the app (Settings > Licence), never at the door.
     log.info("licence status = %s", license_mod.status())
-    # A shop licence 30 days old or more is renewed quietly; never blocks.
+    # Renewal (30 days old or more) and the silent daily check run in the
+    # background; they never block opening, saving or printing.
     license_mod.start_quiet_renewal()
 
     window_width, window_height = window_size.initial_size()
@@ -186,7 +191,12 @@ def main():
     watchdog.start()
 
     log.info("Calling webview.start()")
-    webview.start()
+    if os.name == "nt":
+        webview.start()
+    else:
+        # Linux: the window is drawn by Qt (QtWebEngine), packed with the
+        # program; the icon is the Carmen icon.
+        webview.start(gui="qt", icon=str(_resource_path("assets", "carmen-logo", "carmen-icon-512.png")))
     log.info("webview.start() returned -- shutting down")
     # Not in the middle of a job: wait for a running save first.
     if api._lock.acquire(timeout=MAX_WAIT_FOR_RUNNING_JOB_SECONDS):

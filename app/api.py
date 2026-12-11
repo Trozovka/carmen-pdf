@@ -41,6 +41,7 @@ import fitz
 import webview
 
 from app import edit_ops, output_paths, page_tools, pdf_ops, settings, sign_store, update_check
+from app import licence_server
 from app import license as license_mod
 from app.version import APP_NAME, APP_VERSION
 
@@ -112,8 +113,14 @@ def _serial(method):
 
 
 def _shell_open(target: str) -> None:
-    """Opens a file or a folder with the program Windows uses for it."""
-    os.startfile(target)  # type: ignore[attr-defined]  # Windows only
+    """Opens a file or a folder with the program Windows uses for it
+    (on Linux: the program the desktop uses for it, by xdg-open)."""
+    if os.name == "nt":
+        os.startfile(target)  # type: ignore[attr-defined]  # Windows only
+    else:
+        import subprocess
+        subprocess.Popen(["xdg-open", target], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def _hex_to_rgb01(hex_color: str | None) -> tuple[float, float, float] | None:
@@ -329,21 +336,47 @@ class Api:
 
     # --- Free / Pro ----------------------------------------------------
 
+    # Set by main.py when Pro ended at this start (shown once).
+    start_notice = ""
+
     def get_licence_status(self) -> dict:
         st = license_mod.status()
+        st.update(license_mod.licence_lines())
         st["buy_url"] = license_mod.BUY_URL
         st["price"] = license_mod.PRO_PRICE_TEXT
         st["trial_days"] = license_mod.TRIAL_DAYS
+        st["lost_key_url"] = licence_server.LOST_KEY_URL
+        st["lost_key_button"] = licence_server.LOST_KEY_BUTTON
+        st["privacy_line"] = licence_server.PRIVACY_LINE
+        st["release_title"] = licence_server.RELEASE_TITLE
+        st["release_text"] = licence_server.RELEASE_TEXT
+        st["start_notice"], self.start_notice = self.start_notice, ""
         return st
 
-    def activate_licence(self, key: str) -> dict:
+    def activate_licence(self, key: str, move: bool = False) -> dict:
+        """move=True only after the buyer pressed "Move it here"."""
         try:
-            license_mod.activate(key)
+            if move:
+                license_mod.activate(key, move=True)
+            else:
+                license_mod.activate(key)
+        except license_mod.MoveQuestion as e:
+            return {"ok": False, "ask_move": True, "question": str(e),
+                    "yes": licence_server.MOVE_YES, "no": licence_server.MOVE_NO}
         except license_mod.LicenseError as e:
             return {"ok": False, "error": str(e)}
         except Exception:
             return {"ok": False, "error": "The key could not be checked. Please try again."}
         return {"ok": True}
+
+    def move_licence_away(self) -> dict:
+        """ "Move to another computer" in Settings > Licence."""
+        try:
+            return {"ok": True, "message": license_mod.move_away()}
+        except license_mod.LicenseError as e:
+            return {"ok": False, "error": str(e)}
+        except Exception:
+            return {"ok": False, "error": license_mod.UNREACHABLE_MESSAGE}
 
     def _require_pro(self, what: str = "The page editor is") -> dict | None:
         if license_mod.pro_allowed():

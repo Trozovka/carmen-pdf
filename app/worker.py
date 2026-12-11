@@ -26,7 +26,7 @@ def run(task: str, args: list[str]) -> int:
     if task == "shop-call":
         from app import licence_server
         path = args[0] if args else ""
-        if path not in ("/api/activate", "/api/renew", "/api/release"):
+        if path not in ("/api/activate", "/api/renew", "/api/release", "/api/check"):
             print(json.dumps({"ok": False, "error": "Unknown licence server call."}))
             return 0
         try:

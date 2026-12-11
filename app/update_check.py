@@ -9,6 +9,8 @@ by this repo's name. Keep APP_VERSION (app/version.py) and that manifest's
 "carmen-pdf" entry (older: "kantan-pdf", "simple-pdf-editor") in sync on each release -- see that repo's
 README for the (manual, not yet CI-automated) update steps.
 """
+import sys
+
 import requests
 
 from app.net import run_worker_subprocess
@@ -19,6 +21,11 @@ MANIFEST_KEY = "carmen-pdf"
 # The keys of the older names. Read, in this order, when the new key is
 # not in the file yet.
 OLD_MANIFEST_KEYS = ("kantan-pdf", "simple-pdf-editor")
+# The Linux program asks only for its own entry ("carmen-pdf-linux"), so
+# it never points to the Windows installer. While the file has no Linux
+# entry there is no newer Linux version to tell about.
+LINUX = sys.platform.startswith("linux")
+LINUX_MANIFEST_KEY = MANIFEST_KEY + "-linux"
 
 # Buffer above the requests-level timeout= passed to the worker, so the
 # parent's subprocess.run() ceiling is always a little looser than the
@@ -46,7 +53,10 @@ def _fetch_manifest_entry(timeout: int) -> dict:
     )
     response.raise_for_status()
     manifest = response.json()
-    key = next((k for k in (MANIFEST_KEY, *OLD_MANIFEST_KEYS) if k in manifest), MANIFEST_KEY)
+    if LINUX and LINUX_MANIFEST_KEY not in manifest:
+        return {"version": APP_VERSION, "url": ""}
+    keys = (LINUX_MANIFEST_KEY,) if LINUX else (MANIFEST_KEY, *OLD_MANIFEST_KEYS)
+    key = next((k for k in keys if k in manifest), keys[0])
     entry = manifest[key]
     if _parse_version(entry["version"]) is None:
         raise ValueError(f"Unparseable version in manifest: {entry['version']!r}")

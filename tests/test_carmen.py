@@ -47,16 +47,16 @@ def _protected_pdf(folder, password="s3cret", name="locked.pdf"):
 
 def test_name_and_version():
     assert APP_NAME == "Carmen PDF"
-    assert APP_VERSION == "2.1.0"
+    assert APP_VERSION == "2.2.0"
 
 
 def test_version_is_the_same_in_every_file():
     root = Path(__file__).resolve().parent.parent
-    assert "AppVersion=2.1.0" in (root / "installer.iss").read_text()
-    assert "VersionInfoVersion=2.1.0.0" in (root / "installer.iss").read_text()
+    assert "AppVersion=2.2.0" in (root / "installer.iss").read_text()
+    assert "VersionInfoVersion=2.2.0.0" in (root / "installer.iss").read_text()
     info = (root / "version_info.txt").read_text()
-    assert "filevers=(2, 1, 0, 0)" in info and "u'ProductVersion', u'2.1.0.0'" in info
-    assert "prodvers=(2, 1, 0, 0)" in info and "u'FileVersion', u'2.1.0.0'" in info
+    assert "filevers=(2, 2, 0, 0)" in info and "u'ProductVersion', u'2.2.0.0'" in info
+    assert "prodvers=(2, 2, 0, 0)" in info and "u'FileVersion', u'2.2.0.0'" in info
 
 
 def test_installer_keeps_the_app_id_and_removes_the_old_program():
