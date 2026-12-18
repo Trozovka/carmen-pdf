@@ -47,16 +47,16 @@ def _protected_pdf(folder, password="s3cret", name="locked.pdf"):
 
 def test_name_and_version():
     assert APP_NAME == "Carmen PDF"
-    assert APP_VERSION == "2.2.0"
+    assert APP_VERSION == "2.2.1"
 
 
 def test_version_is_the_same_in_every_file():
     root = Path(__file__).resolve().parent.parent
-    assert "AppVersion=2.2.0" in (root / "installer.iss").read_text()
-    assert "VersionInfoVersion=2.2.0.0" in (root / "installer.iss").read_text()
+    assert "AppVersion=2.2.1" in (root / "installer.iss").read_text()
+    assert "VersionInfoVersion=2.2.1.0" in (root / "installer.iss").read_text()
     info = (root / "version_info.txt").read_text()
-    assert "filevers=(2, 2, 0, 0)" in info and "u'ProductVersion', u'2.2.0.0'" in info
-    assert "prodvers=(2, 2, 0, 0)" in info and "u'FileVersion', u'2.2.0.0'" in info
+    assert "filevers=(2, 2, 1, 0)" in info and "u'ProductVersion', u'2.2.1.0'" in info
+    assert "prodvers=(2, 2, 1, 0)" in info and "u'FileVersion', u'2.2.1.0'" in info
 
 
 def test_installer_keeps_the_app_id_and_removes_the_old_program():
@@ -188,7 +188,7 @@ def test_app_data_dir_carries_the_old_activation_over(tmp_path, monkeypatch, old
     # the name first: the fingerprint is worked out differently on Windows
     monkeypatch.setattr(license_mod.os, "name", "posix")
     fingerprint = license_mod.get_machine_fingerprint()
-    (old / "activation.json").write_text(json.dumps({"license_key": "K", "fingerprint": fingerprint}))
+    (old / "activation.json").write_text(json.dumps({"license_key": "0A1B2C3D-4E5F6A7B-8C9D0E1F-2A3B4C5D", "fingerprint": fingerprint}))
     monkeypatch.setattr(license_mod.Path, "home", lambda: fake_home)
     # the real function, not the conftest stand-in
     monkeypatch.setattr(license_mod, "app_data_dir", _REAL_APP_DATA_DIR)
@@ -211,7 +211,7 @@ def test_app_data_dir_carries_the_old_activation_over_on_windows(tmp_path, monke
     old = appdata / old_name
     old.mkdir(parents=True)
     fingerprint = license_mod.get_machine_fingerprint()
-    (old / "activation.json").write_text(json.dumps({"license_key": "K", "fingerprint": fingerprint}))
+    (old / "activation.json").write_text(json.dumps({"license_key": "0A1B2C3D-4E5F6A7B-8C9D0E1F-2A3B4C5D", "fingerprint": fingerprint}))
     monkeypatch.setenv("APPDATA", str(appdata))
     monkeypatch.setattr(license_mod, "app_data_dir", _REAL_APP_DATA_DIR)
 
@@ -223,27 +223,7 @@ def test_app_data_dir_carries_the_old_activation_over_on_windows(tmp_path, monke
     assert (old / "activation.json").is_file()
 
 
-def test_owner_key_is_read_from_either_variable(monkeypatch):
-    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY", "")
-    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY_KANTAN", "kantan-owner-key")
-    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY_CARMEN", "")
-    license_mod.activate("kantan-owner-key")
-    assert license_mod.has_valid_local_activation()
-
-
-def test_owner_key_under_the_newest_name(monkeypatch):
-    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY", "")
-    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY_KANTAN", "")
-    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY_CARMEN", "carmen-owner-key")
-    license_mod.activate("carmen-owner-key")
-    assert license_mod.has_valid_local_activation()
-
-
-def test_owner_key_variables_are_the_documented_ones():
-    source = Path(license_mod.__file__).read_text()
-    assert 'os.environ.get("SPE_OWNER_KEY", "")' in source
-    assert 'os.environ.get("KANTAN_OWNER_KEY", "")' in source
-    assert 'os.environ.get("CARMEN_OWNER_KEY", "")' in source
+def test_licence_endpoints_are_unchanged():
     # The licence itself is not touched in this version.
     assert license_mod.GUMROAD_PRODUCT_ID == "axdBgHZYRxhe_DwQrVCwog=="
     assert license_mod.GUMROAD_VERIFY_URL == "https://api.gumroad.com/v2/licenses/verify"

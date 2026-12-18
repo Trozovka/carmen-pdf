@@ -30,10 +30,10 @@ and doesn't protect against):
     doesn't match.
 """
 import hashlib
-import hmac
 import json
 import logging
 import os
+import re
 import sys
 import time
 import uuid
@@ -61,14 +61,20 @@ VERIFY_HARD_TIMEOUT_SECONDS = 20
 # Filled in once the Gumroad product exists — see README "Gumroad setup".
 GUMROAD_PRODUCT_ID = "axdBgHZYRxhe_DwQrVCwog=="
 
-# Owner's own activation, so the author does not have to buy from himself.
-# The value is not kept in the source. It is read from the environment
-# variable SPE_OWNER_KEY on the owner's own computer; when that is not set,
-# this path is switched off.
-OWNER_OVERRIDE_KEY = os.environ.get("SPE_OWNER_KEY", "")
-# The same thing under the new name. Either variable works.
-OWNER_OVERRIDE_KEY_KANTAN = os.environ.get("KANTAN_OWNER_KEY", "")
-OWNER_OVERRIDE_KEY_CARMEN = os.environ.get("CARMEN_OWNER_KEY", "")
+# A Gumroad licence key is four groups of 8 hex digits
+# (85DB562A-C11D4B06-A2335A6B-8C079166).
+GUMROAD_KEY_PATTERN = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{8}){3}")
+
+# Up to 2.2.0 an owner code could unlock Pro without a licence key. Such
+# a record (no server token, a key that is neither a shop key nor a
+# Gumroad key) keeps Pro for this many days from the first start of a
+# newer version, with one line in Settings > Licence. Then it counts as
+# no licence.
+OWNER_CODE_GRACE_DAYS = 30
+OWNER_CODE_LINE = ("This computer was unlocked with an owner code. "
+                   "Enter a licence key before {date} to keep Pro.")
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July",
+           "August", "September", "October", "November", "December")
 
 APP_DATA_FOLDER_NAME = "CarmenPDF"
 # The settings folders of the program under its older names: Kantan PDF
@@ -253,18 +259,60 @@ def _token_payload(token, now: float | None = None) -> dict | None:
     )
 
 
-def has_valid_local_activation() -> bool:
+def is_owner_code_record(record: dict | None) -> bool:
+    """True for a record saved by the owner code of 2.2.0 and older: no
+    server token, and the key is neither a shop key nor a Gumroad key."""
+    if not record or record.get("token"):
+        return False
+    key = str(record.get("license_key", "")).strip()
+    if licence_server.looks_like_shop_key(key, SHOP_KEY_PREFIX):
+        return False
+    return GUMROAD_KEY_PATTERN.fullmatch(key) is None
+
+
+def owner_code_until(record: dict, now: float | None = None) -> float:
+    """When an owner-code record stops giving Pro: OWNER_CODE_GRACE_DAYS
+    after the first time this version saw it. That date is written into
+    the record the first time."""
+    now = time.time() if now is None else now
+    try:
+        return float(record["owner_code_until"])
+    except (KeyError, TypeError, ValueError):
+        pass
+    until = now + OWNER_CODE_GRACE_DAYS * 86400
+    try:
+        f = _activation_file()
+        tmp = f.with_name(f.name + ".saving")
+        tmp.write_text(json.dumps(dict(record, owner_code_until=until)), encoding="utf-8")
+        os.replace(tmp, f)
+    except OSError:
+        pass
+    return until
+
+
+def owner_code_line(until: float) -> str:
+    t = time.localtime(until)
+    return OWNER_CODE_LINE.format(date=f"{t.tm_mday} {_MONTHS[t.tm_mon - 1]} {t.tm_year}")
+
+
+def has_valid_local_activation(now: float | None = None) -> bool:
     """True if this machine already has a matching activation record —
     no internet needed. This is what makes every launch after the first
     work fully offline. A shop key needs a good signed token for this
-    computer; an older Gumroad key or the owner key needs the computer's
-    fingerprint to match."""
+    computer; an older Gumroad key needs the computer's fingerprint to
+    match. A record of the old owner code also needs the fingerprint,
+    and works only until its end date (see owner_code_until)."""
+    now = time.time() if now is None else now
     record = _load_activation()
     if not record:
         return False
     if record.get("token") or licence_server.looks_like_shop_key(record.get("license_key", ""), SHOP_KEY_PREFIX):
-        return _token_payload(record.get("token")) is not None
-    return record.get("fingerprint") == get_machine_fingerprint()
+        return _token_payload(record.get("token"), now) is not None
+    if record.get("fingerprint") != get_machine_fingerprint():
+        return False
+    if is_owner_code_record(record):
+        return now < owner_code_until(record, now)
+    return True
 
 
 def _do_gumroad_request(license_key: str) -> dict:
@@ -397,12 +445,6 @@ def activate(license_key: str, move: bool = False) -> None:
     """
     license_key = (license_key or "").strip()
 
-    for owner_key in (OWNER_OVERRIDE_KEY, OWNER_OVERRIDE_KEY_KANTAN, OWNER_OVERRIDE_KEY_CARMEN):
-        if owner_key and license_key and hmac.compare_digest(license_key, owner_key):
-            # Owner bypass: no Gumroad call, no internet needed at all.
-            _save_activation(license_key, get_machine_fingerprint())
-            return
-
     if licence_server.looks_like_shop_key(license_key, SHOP_KEY_PREFIX):
         _activate_shop_key(license_key, move=move)
         return
@@ -493,7 +535,7 @@ def check_quietly(now: float | None = None) -> str:
     now = time.time() if now is None else now
     record = _load_activation()
     if not record or not record.get("token") or record.get("ended"):
-        return "none"  # no shop licence (owner and older keys skip the check)
+        return "none"  # no shop licence (older keys skip the check)
     token = record["token"]
     payload = _token_payload(token, now)
     if payload is None:
@@ -554,13 +596,18 @@ def licence_lines(now: float | None = None) -> dict:
       offline_line  Pro needs to go online soon (from 60 days before the end)
       renew_line    the 12 months offline have passed: go online once
       notice        Pro ended at a start (refunded, or now on another computer)
-      can_move_away a shop licence is active here ("Move to another computer")"""
+      can_move_away a shop licence is active here ("Move to another computer")
+      owner_line    Pro from the old owner code, until a date"""
     now = time.time() if now is None else now
-    out = {"offline_line": "", "renew_line": "", "notice": "", "can_move_away": False}
+    out = {"offline_line": "", "renew_line": "", "notice": "", "can_move_away": False,
+           "owner_line": ""}
     try:
         record = _load_activation() or {}
         token = record.get("token")
-        if token:
+        if is_owner_code_record(record):
+            if has_valid_local_activation(now):
+                out["owner_line"] = owner_code_line(owner_code_until(_load_activation() or record, now))
+        elif token:
             payload = _token_payload(token, now)
             if payload is not None:
                 days = licence_server.offline_days_left(payload, now)
@@ -680,7 +727,7 @@ def status(now: float | None = None) -> dict:
     """{"plan": "pro" | "trial" | "free", "trial_days_left": int}.
     Never raises and never needs internet."""
     try:
-        if has_valid_local_activation():
+        if has_valid_local_activation(now):
             return {"plan": "pro", "trial_days_left": 0}
         days = trial_days_left(now)
     except Exception:

@@ -138,9 +138,9 @@ export async function showPreferences() {
   m.querySelector('#pref-compress').addEventListener('change', (e) => save({ compress_preset: e.target.value }));
 }
 
-// The quiet lines of the licence screen (offline allowance, renew, Pro ended).
+// The quiet lines of the licence screen (owner code, offline allowance, renew, Pro ended).
 function licenceLines() {
-  const lines = [status.offline_line, status.renew_line, status.notice].filter(Boolean);
+  const lines = [status.owner_line, status.offline_line, status.renew_line, status.notice].filter(Boolean);
   return lines.map((t) => `<p>${escapeHtml(t)}</p>`).join('');
 }
 

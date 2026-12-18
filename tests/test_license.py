@@ -58,12 +58,12 @@ def test_no_local_activation_by_default():
 
 def test_activate_first_use_saves_local_record():
     with patch.object(license_mod.requests, "post", return_value=_fake_response({"success": True, "uses": 1})):
-        license_mod.activate("FAKE-LICENSE-KEY-1234")
+        license_mod.activate("FA4E1234-0000ABCD-1111EEEE-2222FFFF")
 
     assert license_mod.has_valid_local_activation() is True
 
     record = json.loads((license_mod.app_data_dir() / license_mod.ACTIVATION_FILENAME).read_text())
-    assert record["license_key"] == "FAKE-LICENSE-KEY-1234"
+    assert record["license_key"] == "FA4E1234-0000ABCD-1111EEEE-2222FFFF"
     assert record["fingerprint"] == license_mod.get_machine_fingerprint()
 
 
@@ -140,7 +140,7 @@ def test_activate_worker_produces_no_output_raises_clear_error(monkeypatch):
 
 def test_ensure_licensed_skips_network_when_local_record_matches():
     with patch.object(license_mod.requests, "post", return_value=_fake_response({"success": True, "uses": 1})):
-        license_mod.activate("FAKE-LICENSE-KEY-5678")
+        license_mod.activate("FA4E5678-0000ABCD-1111EEEE-2222FFFF")
 
     with patch.object(license_mod.requests, "post", side_effect=AssertionError("should not call network")):
         assert license_mod.ensure_licensed() is True
@@ -158,28 +158,6 @@ def test_empty_license_key_rejected_before_network_call():
     with patch.object(license_mod.requests, "post", side_effect=AssertionError("should not call network")):
         with pytest.raises(license_mod.LicenseError, match="Type your licence key first"):
             license_mod.verify_license_online("")
-
-
-def test_owner_override_key_activates_without_network_call(monkeypatch):
-    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY", "owner-key-for-this-test")
-    with patch.object(license_mod.requests, "post", side_effect=AssertionError("should not call network")):
-        license_mod.activate(license_mod.OWNER_OVERRIDE_KEY)
-
-    assert license_mod.has_valid_local_activation() is True
-    record = json.loads((license_mod.app_data_dir() / license_mod.ACTIVATION_FILENAME).read_text())
-    assert record["license_key"] == license_mod.OWNER_OVERRIDE_KEY
-
-
-def test_owner_override_key_is_exact_match_only(monkeypatch):
-    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY", "owner-key-for-this-test")
-    # A near-miss (extra char, wrong case, substring) must fall through to
-    # the normal (network) path, not fuzzy-match the bypass.
-    almost = license_mod.OWNER_OVERRIDE_KEY + "x"
-    with patch.object(license_mod.requests, "post",
-                       return_value=_fake_response({"success": False, "message": "no"})):
-        with pytest.raises(license_mod.LicenseError):
-            license_mod.activate(almost)
-    assert license_mod.has_valid_local_activation() is False
 
 
 # --- Anti-piracy: "copied the installed app to a different computer" ---
@@ -201,7 +179,7 @@ def test_owner_override_key_is_exact_match_only(monkeypatch):
 def test_copying_app_only_to_new_machine_shows_license_gate_again(tmp_path, monkeypatch):
     # "Machine A": activate for real.
     with patch.object(license_mod.requests, "post", return_value=_fake_response({"success": True, "uses": 1})):
-        license_mod.activate("FAKE-LICENSE-KEY-MACHINE-A")
+        license_mod.activate("FA4E000A-0000ABCD-1111EEEE-2222FFFF")
     assert license_mod.has_valid_local_activation() is True
 
     # "Machine B": a different computer's %APPDATA% -- the app's install
@@ -222,7 +200,7 @@ def test_copying_app_and_activation_file_to_new_machine_still_fails(monkeypatch)
     # along with the app to have any hope of impersonating an activated
     # install.
     with patch.object(license_mod.requests, "post", return_value=_fake_response({"success": True, "uses": 1})):
-        license_mod.activate("FAKE-LICENSE-KEY-MACHINE-A2")
+        license_mod.activate("FA4E00A2-0000ABCD-1111EEEE-2222FFFF")
     stolen_activation_json = (license_mod.app_data_dir() / license_mod.ACTIVATION_FILENAME).read_text()
 
     # "Machine B": the exact same activation.json bytes are placed at the
@@ -241,17 +219,7 @@ def test_copying_app_and_activation_file_to_new_machine_still_fails(monkeypatch)
     # A's earlier activation call) correctly refuses it.
     with patch.object(license_mod.requests, "post", return_value=_fake_response({"success": True, "uses": 2})):
         with pytest.raises(license_mod.LicenseError, match="already active on another computer"):
-            license_mod.activate("FAKE-LICENSE-KEY-MACHINE-A2")
+            license_mod.activate("FA4E00A2-0000ABCD-1111EEEE-2222FFFF")
     assert license_mod.has_valid_local_activation() is False
 
     monkeypatch.setattr(license_mod, "get_machine_fingerprint", real_fingerprint_fn)
-
-
-def test_owner_override_is_off_when_no_key_is_set(monkeypatch):
-    # With no owner key on this computer, an empty or any typed key must never take the owner path.
-    monkeypatch.setattr(license_mod, "OWNER_OVERRIDE_KEY", "")
-    with patch.object(license_mod.requests, "post",
-                       return_value=_fake_response({"success": False, "message": "no"})):
-        with pytest.raises(license_mod.LicenseError):
-            license_mod.activate("anything")
-    assert license_mod.has_valid_local_activation() is False

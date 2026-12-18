@@ -153,8 +153,10 @@ test('the top bar shows the given logo at the height of the mock-up', () => {
     assert.deepEqual(readFileSync(path.join(webDir, 'img', name)),
       readFileSync(path.join(webDir, '..', 'assets', 'carmen-logo', name)), name);
   }
-  assert.deepEqual(readFileSync(path.join(webDir, '..', 'assets', 'app.ico')),
+  // since 2.2.1 the program has its own icon (page, PDF band, pencil); the family logo stays in carmen-logo
+  assert.notDeepEqual(readFileSync(path.join(webDir, '..', 'assets', 'app.ico')),
     readFileSync(path.join(webDir, '..', 'assets', 'carmen-logo', 'carmen.ico')));
+  assert.ok(readFileSync(path.join(webDir, '..', 'assets', 'app-icon-512.png')).length > 1000);
 });
 
 test('password fields', () => {

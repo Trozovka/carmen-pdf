@@ -29,6 +29,11 @@ named `CarmenPDFSetup.exe`. If Windows shows "Windows protected your
 PC", press More info, then Run anyway. `SHA256.txt` beside it holds the
 checksum of the file.
 
+## New in 2.2.1
+
+- New program icon.
+- The licence check is tidied. Nothing changes for buyers.
+
 ## New in 2.2.0
 
 - One computer per licence key. Enter the key on a new computer and the
@@ -203,10 +208,8 @@ Resizer):
   of the licence server. Without it, always the live server.
 
 The licence code (`app/license.py`) checks keys the same way as in
-1.1.0 and 2.0.0, so a key that was bought before keeps working. The
-owner's own key is read from the environment variable `SPE_OWNER_KEY`,
-`KANTAN_OWNER_KEY` or `CARMEN_OWNER_KEY` on his own computer and is not
-in the source.
+1.1.0 and 2.0.0, so a key that was bought before keeps working. There
+is no owner code: the owner uses an ordinary licence key.
 
 ## Coming from version 2.0.0 or Simple PDF Editor 1.x
 

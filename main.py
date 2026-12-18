@@ -196,7 +196,7 @@ def main():
     else:
         # Linux: the window is drawn by Qt (QtWebEngine), packed with the
         # program; the icon is the Carmen icon.
-        webview.start(gui="qt", icon=str(_resource_path("assets", "carmen-logo", "carmen-icon-512.png")))
+        webview.start(gui="qt", icon=str(_resource_path("assets", "app-icon-512.png")))
     log.info("webview.start() returned -- shutting down")
     # Not in the middle of a job: wait for a running save first.
     if api._lock.acquire(timeout=MAX_WAIT_FOR_RUNNING_JOB_SECONDS):
