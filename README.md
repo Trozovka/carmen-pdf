@@ -1,16 +1,12 @@
 # Carmen PDF
 
-A PDF tool for Windows that works on your own computer. Merge, split,
-reorder, delete, rotate and crop pages, sign, add page numbers and a
-watermark, compress, flatten, edit the page, redact, add or remove a
-password, turn pictures into a PDF and a PDF into pictures or text. No
-account. Nothing is uploaded.
+A PDF tool for Windows that works on your own computer: merge, split,
+sign, edit, compress and protect PDF files. No account. Nothing is
+uploaded.
 
 Carmen PDF was called Simple PDF Editor up to version 1.1.0. Version
 2.0.0 had a short-lived interim name; its file and folder names still
 appear below only so that an update from it works.
-
-Open source, AGPL-3.0. See `LICENSE` and `THIRD-PARTY-NOTICES.md`.
 
 Website: [captainmunar.com](https://captainmunar.com). Email:
 hello@captainmunar.com. Made by John Winsome Munar, Master Mariner.
@@ -28,21 +24,6 @@ and take the installer file (Windows 10 or 11). From version 2.1.0 it is
 named `CarmenPDFSetup.exe`. If Windows shows "Windows protected your
 PC", press More info, then Run anyway. `SHA256.txt` beside it holds the
 checksum of the file.
-
-## New in 2.2.1
-
-- New program icon.
-- The licence check is tidied. Nothing changes for buyers.
-
-## New in 2.2.0
-
-- One computer per licence key. Enter the key on a new computer and the
-  program asks if the licence should move there ("Move it here"), up to
-  3 times a year. Settings > Licence has "Move to another computer".
-- Pro works 12 months offline; the licence screen warns 60 days before.
-- A quiet daily check when online. It never blocks opening or saving
-  and never ends Pro in the middle of your work.
-- "Lost your key?" line in Settings > Licence.
 
 ## How to use it
 
@@ -157,12 +138,9 @@ one look; the Day and Night choice of 2.0.0 was taken out in 2.1.0.
 
 The program always opens. There is no key screen at the door.
 
-- **Free for good:** Merge PDFs (with fronts and backs), Images to PDF,
-  Split / Extract (with split by size and cut in half), Reorder, Delete
-  Pages, Rotate, Crop, Sign with one saved signature plus date and
-  typed text, Page numbers with header and footer, Compress (with
-  grey), Flatten, Export, Document details, Add password, Remove
-  password.
+- **Free for good:** every tool in the table above that is not marked
+  Pro, all of it, with one saved signature plus date and typed text in
+  Sign.
 - **Pro:** the page editor (Edit and Redact), Watermark, and in Sign
   more than one saved signature, saved initials and saved stamps (ship
   stamp, company stamp).
@@ -171,15 +149,10 @@ The program always opens. There is no key screen at the door.
   free tools go on working. Signatures and stamps saved in the trial
   are kept: the first signature stays usable, the others show a Pro tag
   until Pro is unlocked.
-- The split is enforced in Python, not only on the screen:
-  `Api._require_pro` in `app/api.py` guards every `edit_*` call,
-  `run_watermark` and `preview_watermark`, and in `sign_add` and
-  `sign_apply` everything beyond the one free signature.
 
 To unlock Pro: Settings > Licence, paste the licence key from your
 purchase email, press "Unlock Pro". The key is checked once over the
-internet and tied to that computer. After that Pro works offline. A
-licence problem never stops the program: it falls back to Free.
+internet and tied to that computer. A licence problem never stops the program: it falls back to Free.
 
 Licence rules (the same in TrimStab, PassPlan, Carmen PDF and Carmen
 Resizer):
@@ -190,8 +163,7 @@ Resizer):
   Licence > Move to another computer. More than that: write to
   hello@captainmunar.com with your key.
 - Pro works 12 months offline. From 60 days before the end the licence
-  screen says "Pro needs to go online once in the next N days." Work is
-  never blocked.
+  screen says "Pro needs to go online once in the next N days."
 - When online, the program checks once a day, in the background, that
   the licence is still active. It sends only the licence key and a
   scrambled code made from this computer's ID (a SHA-256 of the Windows
@@ -203,13 +175,41 @@ Resizer):
   your keys" (link in Settings > Licence).
 - Nothing the program writes into your PDF files carries your name or
   email.
-- Test builds only: started with the variable
-  `CARMEN_LICENCE_SERVER=sandbox` the program talks to the sandbox copy
-  of the licence server. Without it, always the live server.
 
-The licence code (`app/license.py`) checks keys the same way as in
-1.1.0 and 2.0.0, so a key that was bought before keeps working. There
-is no owner code: the owner uses an ordinary licence key.
+## Known issue: antivirus can hang the first start
+
+Confirmed on a real machine (2026-07-28): with Bitdefender installed,
+the app can hang on the startup screen. The Windows crash report showed
+a normal start up to the point where WebView2 hands over to its browser
+process; Bitdefender's Advanced Threat Defense module was loaded in the
+process from the start. Adding an Advanced Threat Defense exception for
+the install folder fixed it at once and every time. Other antivirus
+programs with a "behaviour" module may do the same; only Bitdefender is
+confirmed.
+
+Workaround for a user: Bitdefender > Advanced Threat Defense > Manage
+exceptions > add the install folder (default
+`C:\Program Files\Carmen PDF`; after an update the folder is the one
+the older version was installed in, `C:\Program Files\Kantan PDF` or
+`C:\Program Files\Simple PDF Editor`).
+
+Real fix, not done yet: sign the installer, and send the built app to
+Bitdefender's false-positive review.
+
+## New in 2.2.1
+
+- New program icon.
+- The licence check is tidied. Nothing changes for buyers.
+
+## New in 2.2.0
+
+- One computer per licence key. Enter the key on a new computer and the
+  program asks if the licence should move there ("Move it here"), up to
+  3 times a year. Settings > Licence has "Move to another computer".
+- Pro works 12 months offline; the licence screen warns 60 days before.
+- A quiet daily check when online. It never blocks opening or saving
+  and never ends Pro in the middle of your work.
+- "Lost your key?" line in Settings > Licence.
 
 ## Coming from version 2.0.0 or Simple PDF Editor 1.x
 
@@ -257,6 +257,19 @@ A web front end in a native window, not a browser tab and not Electron.
   before. Merge PDFs and Images to PDF take their own file lists; their
   result also becomes the open document.
 
+Licence code:
+
+- The split is enforced in Python, not only on the screen:
+  `Api._require_pro` in `app/api.py` guards every `edit_*` call,
+  `run_watermark` and `preview_watermark`, and in `sign_add` and
+  `sign_apply` everything beyond the one free signature.
+- Test builds only: started with the variable
+  `CARMEN_LICENCE_SERVER=sandbox` the program talks to the sandbox copy
+  of the licence server. Without it, always the live server.
+The licence code (`app/license.py`) checks keys the same way as in
+1.1.0 and 2.0.0, so a key that was bought before keeps working. There
+is no owner code: the owner uses an ordinary licence key.
+
 Rules the code keeps (each has a test):
 
 - **A failed save loses nothing.** Every result is written to a temp
@@ -276,7 +289,7 @@ Rules the code keeps (each has a test):
   replacement text as typed, and refuses text the built-in font cannot
   write before anything is changed.
 - **Password-protected files** are held in memory without encryption
-  while open. Every result is written with the same password again.
+  while open.
 - **Long documents:** page pictures are drawn only when they come into
   view, and a change redraws only the tool that is on screen.
 - **Turned pages:** a page that is stored with a rotation (many scans
@@ -407,22 +420,6 @@ Python in `venv-win`): PyInstaller with the options above, then
 `D:\InnoSetup\ISCC.exe installer.iss`. The installer lands in
 `installer_output\CarmenPDFSetup.exe`.
 
-## Known issue: antivirus can hang the first start
+## Licence
 
-Confirmed on a real machine (2026-07-28): with Bitdefender installed,
-the app can hang on the startup screen. The Windows crash report showed
-a normal start up to the point where WebView2 hands over to its browser
-process; Bitdefender's Advanced Threat Defense module was loaded in the
-process from the start. Adding an Advanced Threat Defense exception for
-the install folder fixed it at once and every time. Other antivirus
-programs with a "behaviour" module may do the same; only Bitdefender is
-confirmed.
-
-Workaround for a user: Bitdefender > Advanced Threat Defense > Manage
-exceptions > add the install folder (default
-`C:\Program Files\Carmen PDF`; after an update the folder is the one
-the older version was installed in, `C:\Program Files\Kantan PDF` or
-`C:\Program Files\Simple PDF Editor`).
-
-Real fix, not done yet: sign the installer, and send the built app to
-Bitdefender's false-positive review.
+Open source, AGPL-3.0. See `LICENSE` and `THIRD-PARTY-NOTICES.md`.
