@@ -4,9 +4,9 @@ A PDF tool for Windows that works on your own computer: merge, split,
 sign, edit, compress and protect PDF files. No account. Nothing is
 uploaded.
 
-Carmen PDF was called Simple PDF Editor up to version 1.1.0. Version
-2.0.0 had a short-lived interim name; its file and folder names still
-appear below only so that an update from it works.
+Carmen PDF is one of the Carmen Tools, the programs for land and office
+on [captainmunar.com/carmen](https://captainmunar.com/carmen/). Earlier
+versions had another name. See "Updating from an older version" below.
 
 Website: [captainmunar.com](https://captainmunar.com). Email:
 hello@captainmunar.com. Made by John Winsome Munar, Master Mariner.
@@ -176,26 +176,6 @@ Resizer):
 - Nothing the program writes into your PDF files carries your name or
   email.
 
-## Known issue: antivirus can hang the first start
-
-Confirmed on a real machine (2026-07-28): with Bitdefender installed,
-the app can hang on the startup screen. The Windows crash report showed
-a normal start up to the point where WebView2 hands over to its browser
-process; Bitdefender's Advanced Threat Defense module was loaded in the
-process from the start. Adding an Advanced Threat Defense exception for
-the install folder fixed it at once and every time. Other antivirus
-programs with a "behaviour" module may do the same; only Bitdefender is
-confirmed.
-
-Workaround for a user: Bitdefender > Advanced Threat Defense > Manage
-exceptions > add the install folder (default
-`C:\Program Files\Carmen PDF`; after an update the folder is the one
-the older version was installed in, `C:\Program Files\Kantan PDF` or
-`C:\Program Files\Simple PDF Editor`).
-
-Real fix, not done yet: sign the installer, and send the built app to
-Bitdefender's false-positive review.
-
 ## New in 2.2.1
 
 - New program icon.
@@ -211,27 +191,55 @@ Bitdefender's false-positive review.
   and never ends Pro in the middle of your work.
 - "Lost your key?" line in Settings > Licence.
 
-## Coming from version 2.0.0 or Simple PDF Editor 1.x
+## Known issue: antivirus can hang the first start
 
-Install Carmen PDF over the old program. The installer has the same
-AppId, so Windows sees it as an update, not a second program.
+Confirmed on a real machine (2026-07-28): with Bitdefender installed,
+the app can hang on the startup screen. The Windows crash report showed
+a normal start up to the point where WebView2 hands over to its browser
+process; Bitdefender's Advanced Threat Defense module was loaded in the
+process from the start. Adding an Advanced Threat Defense exception for
+the install folder fixed it at once and every time. Other antivirus
+programs with a "behaviour" module may do the same; only Bitdefender is
+confirmed.
 
-- The old program file (`KantanPDF.exe`, `SimplePdfEditor.exe`) and its
-  shortcuts are removed. New shortcuts are named Carmen PDF. The
-  program stays in the folder it was installed in; a new install goes
-  to `C:\Program Files\Carmen PDF`.
+Workaround for a user: Bitdefender > Advanced Threat Defense > Manage
+exceptions > add the install folder (default
+`C:\Program Files\Carmen PDF`). After an update from an older version
+the program is still in the older version's folder. To find it,
+right-click the Carmen PDF shortcut and choose "Open file location".
+
+Real fix, not done yet: sign the installer, and send the built app to
+Bitdefender's false-positive review.
+
+## Updating from an older version
+
+Install Carmen PDF over the old program. Windows sees it as an update,
+not a second program.
+
+- The old program file and its shortcuts are removed. New shortcuts are
+  named Carmen PDF. The program stays in the folder it was installed
+  in; a new install goes to `C:\Program Files\Carmen PDF`.
 - Your licence, your trial start date and your preferences are copied
-  once to `%APPDATA%\CarmenPDF`, from `%APPDATA%\KantanPDF` when it is
-  there, else from `%APPDATA%\SimplePdfEditor`. The old folders are
-  left in place and are not changed.
-- If `Documents\Kantan PDF Output` or `Documents\Simple PDF Editor
-  Output` is there, Carmen PDF keeps saving in it. A new install uses
-  `Documents\Carmen PDF Output`.
-- The update check reads the key `carmen-pdf` from the public
-  `versions.json` and falls back to `kantan-pdf`, then to
-  `simple-pdf-editor`.
+  once to `%APPDATA%\CarmenPDF` from the older version's folder. The
+  old folder is left in place and is not changed.
+- If the older version's output folder is in Documents, Carmen PDF
+  keeps saving in it. A new install uses `Documents\Carmen PDF Output`.
 
-## How it is built
+The older version's folders, to find them on your disk (you have one
+of each pair):
+
+```
+%APPDATA%\KantanPDF
+%APPDATA%\SimplePdfEditor
+Documents\Kantan PDF Output
+Documents\Simple PDF Editor Output
+```
+
+## For developers
+
+The sections below are for whoever builds or changes the code.
+
+### How it is built
 
 A web front end in a native window, not a browser tab and not Electron.
 
@@ -300,7 +308,7 @@ Rules the code keeps (each has a test):
   write it only when the whole job worked. A wrong input is refused
   before any Save As window opens.
 
-## Tests
+### Tests
 
 ```bash
 python3 -m venv venv
@@ -369,7 +377,7 @@ opens straight on that screen. With `CARMEN_PDF_DOCUMENTS` set to a
 folder that is there, that folder is used in place of Documents (this
 is what keeps `tools/real_check.py` out of the real Documents folder).
 
-## How update checking works
+### How update checking works
 
 `app/version.py` holds `APP_NAME` and `APP_VERSION`. The app checks once
 at start (silent unless there is a newer version) and from Settings >
@@ -378,13 +386,14 @@ Check for updates (always answers).
 A token must never be put in a program, so `app/update_check.py` reads
 a small public file,
 `versions.json` in [Trozovka/app-versions](https://github.com/Trozovka/app-versions):
-a version number and a download link, nothing else.
+a version number and a download link, nothing else. It reads the key
+`carmen-pdf` and falls back to the two keys of the older versions.
 
 On each release: bump `APP_VERSION`, `installer.iss` (`AppVersion` and
 `VersionInfoVersion`) and `version_info.txt`, and update the `carmen-pdf` entry in that file. A
 test checks that the three version numbers in this repo agree.
 
-## Building the installer
+### Building the installer
 
 A Windows `.exe` cannot be built from Linux/WSL. The GitHub Actions
 workflow `.github/workflows/build.yml` builds it on a `windows-latest`
@@ -414,11 +423,10 @@ on every push.
 version an update of the one before on the user's computer, also across
 the two changes of name.
 
-On the laptop the same two steps are run by hand in
-`D:\SimplePdfEditorBuild` (a copy of the committed tree with a Windows
-Python in `venv-win`): PyInstaller with the options above, then
-`D:\InnoSetup\ISCC.exe installer.iss`. The installer lands in
-`installer_output\CarmenPDFSetup.exe`.
+On a Windows computer the same two steps can be run by hand in a copy
+of the committed tree with a Windows Python in `venv-win`: PyInstaller
+with the options above, then Inno Setup, `ISCC.exe installer.iss`. The
+installer lands in `installer_output\CarmenPDFSetup.exe`.
 
 ## Licence
 
