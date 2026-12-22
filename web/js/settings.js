@@ -138,9 +138,9 @@ export async function showPreferences() {
   m.querySelector('#pref-compress').addEventListener('change', (e) => save({ compress_preset: e.target.value }));
 }
 
-// The quiet lines of the licence screen (owner code, offline allowance, renew, Pro ended).
+// The quiet lines of the licence screen (clock set back, owner code, offline allowance, renew, Pro ended).
 function licenceLines() {
-  const lines = [status.owner_line, status.offline_line, status.renew_line, status.notice].filter(Boolean);
+  const lines = [status.clock_line, status.owner_line, status.offline_line, status.renew_line, status.notice].filter(Boolean);
   return lines.map((t) => `<p>${escapeHtml(t)}</p>`).join('');
 }
 
@@ -159,6 +159,84 @@ async function moveAway() {
   showLicence({ error: r.error });
 }
 
+const CHECK_FAILED = 'The key could not be checked. Please try again.';
+
+// The box for the 6-digit code emailed to the buyer when the licence
+// moves to this computer. Cancel goes back to the key box; nothing
+// changes on the other computer before the right code is sent.
+function showCodeBox(key, first) {
+  const m = openModal(`
+    <h2>${escapeHtml(first.title)}</h2>
+    <p id="code-text">${escapeHtml(first.text)}</p>
+    <input type="text" id="move-code" class="code-input" inputmode="numeric" autocomplete="off"
+           spellcheck="false" maxlength="20" placeholder="${escapeHtml(first.hint)}">
+    <div id="code-status" class="status-message"></div>
+    <div class="modal-actions">
+      <button id="code-cancel">Cancel</button>
+      <button id="code-again">${escapeHtml(first.again)}</button>
+      <button id="code-move" class="primary-btn">${escapeHtml(first.move)}</button>
+    </div>
+  `);
+  const input = m.querySelector('#move-code');
+  const out = m.querySelector('#code-status');
+  const cancel = m.querySelector('#code-cancel');
+  const again = m.querySelector('#code-again');
+  const move = m.querySelector('#code-move');
+  let stopped = false;
+  const busy = (on) => {
+    cancel.disabled = on;
+    again.disabled = on || stopped;
+    move.disabled = on || stopped;
+    input.disabled = on || stopped;
+  };
+  const say = (text, isError) => {
+    out.classList.toggle('error', !!isError);
+    out.textContent = text;
+  };
+  const fail = (r) => {
+    if (r.stops) stopped = true;
+    if (r.clear) input.value = '';
+    say(r.error || CHECK_FAILED, true);
+  };
+  const done = async () => {
+    await refreshLicence();
+    closeModal();
+    window.showToast('Pro is unlocked on this computer.');
+  };
+  const call = async (fn) => {
+    try { return await fn(); } catch { return { ok: false, error: CHECK_FAILED }; }
+  };
+  const run = async () => {
+    if (move.disabled) return;
+    busy(true);
+    say('Moving the licence...');
+    const r = await call(() => api().activate_licence(key, true, input.value));
+    if (r.ok) { await done(); return; }
+    fail(r);
+    busy(false);
+    if (!stopped) input.focus();
+  };
+  move.addEventListener('click', run);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
+  again.addEventListener('click', async () => {
+    busy(true);
+    say('Sending the code...');
+    const r = await call(() => api().send_move_code(key));
+    if (r.ok) { await done(); return; }
+    if (r.ask_code) {
+      m.querySelector('#code-text').textContent = r.text;
+      input.value = '';
+      say(r.sent_again);
+    } else {
+      fail(r);
+    }
+    busy(false);
+    if (!stopped) input.focus();
+  });
+  cancel.addEventListener('click', () => showLicence({ key }));
+  input.focus();
+}
+
 async function activateKey(key, out, btn) {
   btn.disabled = true;
   out.classList.remove('error');
@@ -170,6 +248,8 @@ async function activateKey(key, out, btn) {
     const yes = await confirmDialog('Licence', r.question, r.yes, r.no);
     if (!yes) { showLicence({ key }); return; }
     try { r = await api().activate_licence(key, true); } catch { r = { ok: false, error: 'The key could not be checked. Please try again.' }; }
+    // The server emailed a 6-digit code to the buyer: ask for it.
+    if (r.ask_code) { showCodeBox(key, r); return; }
     if (!r.ok) { showLicence({ key, error: r.error }); return; }
   }
   btn.disabled = false;
@@ -257,7 +337,10 @@ export function showSuggest() {
 export async function showAbout() {
   const info = await api().get_app_info();
   const m = openModal(`
-    <img class="about-logo" src="img/carmen-pdf-header-on-light.svg" alt="Carmen PDF" width="202" height="32">
+    <div class="about-head">
+      <img class="app-icon" src="img/app-icon.png" alt="" width="48" height="48">
+      <img class="about-logo" src="img/carmen-pdf-header-on-light.svg" alt="Carmen PDF" width="202" height="32">
+    </div>
     <p>Version ${escapeHtml(info.version)}</p>
     <p>Join, split, tidy and edit PDF files on your own computer. No account. Nothing is uploaded.</p>
     <p>Made by John Winsome Munar, Master Mariner.</p>

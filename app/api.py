@@ -353,21 +353,53 @@ class Api:
         st["start_notice"], self.start_notice = self.start_notice, ""
         return st
 
-    def activate_licence(self, key: str, move: bool = False) -> dict:
-        """move=True only after the buyer pressed "Move it here"."""
+    def activate_licence(self, key: str, move: bool = False, code: str | None = None) -> dict:
+        """move=True only after the buyer pressed "Move it here". code:
+        what the buyer typed in the code box (the 6 digits from the
+        email). When the server wants that code, the answer has
+        ask_code and the texts of the code box."""
         try:
-            if move:
+            if code is not None:
+                license_mod.activate(key, move=True, code=str(code))
+            elif move:
                 license_mod.activate(key, move=True)
             else:
                 license_mod.activate(key)
         except license_mod.MoveQuestion as e:
             return {"ok": False, "ask_move": True, "question": str(e),
                     "yes": licence_server.MOVE_YES, "no": licence_server.MOVE_NO}
+        except license_mod.CodeNeeded:
+            return self.send_move_code(key)
+        except license_mod.MoveCodeError as e:
+            return {"ok": False, "error": str(e), "stops": e.stops, "clear": e.clear}
         except license_mod.LicenseError as e:
             return {"ok": False, "error": str(e)}
         except Exception:
             return {"ok": False, "error": "The key could not be checked. Please try again."}
         return {"ok": True}
+
+    def send_move_code(self, key: str) -> dict:
+        """Asks the server to email the move code (also "Send the code
+        again"). ok when no code is needed and Pro is active here now;
+        else ask_code with the texts of the code box, or the error."""
+        try:
+            to = license_mod.request_move_code(key)
+            if to is None:
+                license_mod.activate(key)
+                return {"ok": True}
+        except license_mod.MoveCodeError as e:
+            return {"ok": False, "error": str(e), "stops": e.stops, "clear": e.clear}
+        except license_mod.LicenseError as e:
+            return {"ok": False, "error": str(e)}
+        except Exception:
+            return {"ok": False, "error": "The key could not be checked. Please try again."}
+        return {"ok": False, "ask_code": True, "to": to,
+                "title": licence_server.CODE_TITLE,
+                "text": licence_server.code_text(to, license_mod.PRO_NAME),
+                "hint": licence_server.CODE_HINT,
+                "move": licence_server.CODE_MOVE,
+                "again": licence_server.CODE_AGAIN,
+                "sent_again": licence_server.CODE_SENT_AGAIN}
 
     def move_licence_away(self) -> dict:
         """ "Move to another computer" in Settings > Licence."""

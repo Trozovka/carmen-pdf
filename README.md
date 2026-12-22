@@ -159,9 +159,16 @@ Resizer):
 
 - One computer. Move it to a new computer yourself, up to 3 times a
   year (at least 30 days apart). On the new computer enter the key: the
-  program asks "Move it here". Or on the old computer: Settings >
-  Licence > Move to another computer. More than that: write to
-  hello@captainmunar.com with your key.
+  program asks "Move it here", then for the 6-digit code that is
+  emailed to the address used for the purchase (good for 24 hours;
+  look under Updates, Promotions or Spam too; the subject is "Your code
+  to move Carmen PDF Pro"). The first time a key is entered no code is
+  needed. Or on the old computer: Settings > Licence > Move to another
+  computer. More than that: write to hello@captainmunar.com with your
+  key.
+- If the computer's clock is set back more than 48 hours, Pro pauses
+  and the program says so. Set the date and time right and start the
+  program again. If they are right, go online once.
 - Pro works 12 months offline. From 60 days before the end the licence
   screen says "Pro needs to go online once in the next N days."
 - When online, the program checks once a day, in the background, that
@@ -175,6 +182,15 @@ Resizer):
   your keys" (link in Settings > Licence).
 - Nothing the program writes into your PDF files carries your name or
   email.
+
+## New in 2.3.0
+
+- Pro can move to a new computer when the old one is lost: the program
+  asks for a 6-digit code that is sent to you by email.
+- Pro pauses if the computer's clock is set back more than 48 hours.
+  Set the date right and it is back.
+- New program icon.
+- The old shop's key check is gone. Nothing changes for buyers.
 
 ## New in 2.2.1
 
@@ -274,9 +290,9 @@ Licence code:
 - Test builds only: started with the variable
   `CARMEN_LICENCE_SERVER=sandbox` the program talks to the sandbox copy
   of the licence server. Without it, always the live server.
-The licence code (`app/license.py`) checks keys the same way as in
-1.1.0 and 2.0.0, so a key that was bought before keeps working. There
-is no owner code: the owner uses an ordinary licence key.
+- A licence key is a key from the captainmunar.com shop and nothing
+  else; any other text is refused on the spot, without a call. There is
+  no owner code: the owner uses an ordinary licence key.
 
 Rules the code keeps (each has a test):
 

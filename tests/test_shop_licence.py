@@ -91,19 +91,18 @@ def test_shop_key_activates_through_the_server_and_saves_the_token(setup):
     path, body = calls[0]
     assert path == "/api/activate"
     assert body == {"key": SHOP_KEY, "mid": license_mod.get_machine_fingerprint(),
-                    "platform": "windows", "product": "carmenpdf"}
+                    "platform": "windows", "product": "carmenpdf", "caps": ["movecode"]}
     rec = _record(d)
     assert rec["token"] == token and rec["license_key"] == SHOP_KEY
     assert license_mod.has_valid_local_activation() is True
     assert license_mod.status()["plan"] == "pro"
 
 
-def test_shop_key_never_goes_to_gumroad(setup, monkeypatch):
-    _, _, answers = setup
+def test_shop_key_typed_in_small_letters_activates(setup):
+    _, calls, answers = setup
     answers["/api/activate"] = {"ok": True, "status": 200, "data": {"token": make_token()}}
-    monkeypatch.setattr(license_mod, "_verify_via_worker",
-                        lambda k: pytest.fail("a shop key went to Gumroad"))
     license_mod.activate(SHOP_KEY.lower())
+    assert [p for p, _ in calls] == ["/api/activate"]
 
 
 def test_server_sentence_is_shown_for_a_refused_shop_key(setup):
@@ -147,22 +146,32 @@ def test_local_check_needs_a_good_token(setup):
     assert license_mod.has_valid_local_activation() is False
 
 
-def test_older_gumroad_record_without_token_still_counts(setup):
-    d, _, _ = setup
-    (d / license_mod.ACTIVATION_FILENAME).write_text(json.dumps(
-        {"license_key": "ABCD1234-EF567890-12345678-9ABCDEF0",
-         "fingerprint": license_mod.get_machine_fingerprint()}))
-    assert license_mod.has_valid_local_activation() is True
+OLD_SHOP_KEY = "ABCD1234-EF567890-12345678-9ABCDEF0"  # the old shop's key form, made up
 
 
-def test_gumroad_key_still_activates_the_old_way(setup, monkeypatch):
+@pytest.mark.parametrize("key", [OLD_SHOP_KEY, "hello", "CP-ABCDE", "CR-ABCDE-FGH12-34567-89XYZ",
+                                 "CP-ABCDE-FGH12-34567-89XYZ-EXTRA", "x" * 5000, "'; drop table --"])
+def test_a_text_that_is_not_a_shop_key_is_refused_without_any_call(setup, key):
     d, calls, _ = setup
-    monkeypatch.setattr(license_mod, "_verify_via_worker",
-                        lambda k: {"ok": True, "data": {"success": True, "uses": 1}})
-    license_mod.activate("ABCD1234-EF567890-12345678-9ABCDEF0")
-    assert calls == []
-    assert "token" not in _record(d)
-    assert license_mod.has_valid_local_activation() is True
+    with pytest.raises(license_mod.LicenseError) as e:
+        license_mod.activate(key)
+    assert str(e.value) == "This key is not valid. Check it and try again."
+    assert calls == [] and _record(d) is None
+
+
+@pytest.mark.parametrize("key", ["", "   ", None])
+def test_no_key_typed(setup, key):
+    _, calls, _ = setup
+    with pytest.raises(license_mod.LicenseError) as e:
+        license_mod.activate(key)
+    assert str(e.value) == "Type your licence key first." and calls == []
+
+
+def test_worker_has_no_call_but_the_licence_server_and_the_update_check():
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = worker.run("verify-license", ["anything"])
+    assert code == 1 and json.loads(out.getvalue())["ok"] is False
 
 
 def _save(d, token):

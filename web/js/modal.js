@@ -30,6 +30,31 @@ export function openModal(html, { wide = false, whenClosed = null } = {}) {
   return root.querySelector('.modal');
 }
 
+// The "new version is ready" notice, with the program's icon. Resolves
+// true (open the download page) or false (Later, Escape, click outside).
+export function updateNotice(appName, version) {
+  return new Promise((resolve) => {
+    let answer = false;
+    const m = openModal(`
+      <div class="about-head">
+        <img class="app-icon" src="img/app-icon.png" alt="" width="48" height="48">
+        <h2>A new version is ready</h2>
+      </div>
+      <p>${escapeHtml(appName)} ${escapeHtml(version)} is ready. Open the download page?</p>
+      <div class="modal-actions">
+        <button data-close>Later</button>
+        <button id="update-open" class="primary-btn">Open the download page</button>
+      </div>
+    `, { whenClosed: () => resolve(answer) });
+    const ok = m.querySelector('#update-open');
+    ok.addEventListener('click', () => {
+      answer = true;
+      closeModal();
+    });
+    ok.focus();
+  });
+}
+
 // Resolves true (OK) or false (Cancel, Escape, click outside).
 export function confirmDialog(title, text, okLabel = 'OK', cancelLabel = 'Cancel') {
   return new Promise((resolve) => {

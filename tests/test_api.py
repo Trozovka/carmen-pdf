@@ -20,10 +20,10 @@ def test_open_external_url_calls_webbrowser(api, monkeypatch):
     calls = []
     monkeypatch.setattr(api_module.webbrowser, "open", lambda url: calls.append(url))
 
-    result = api.open_external_url("https://trozovka.gumroad.com/")
+    result = api.open_external_url("https://captainmunar.com/carmen/")
 
     assert result["ok"] is True
-    assert calls == ["https://trozovka.gumroad.com/"]
+    assert calls == ["https://captainmunar.com/carmen/"]
 
 
 def test_open_external_url_rejects_non_http_scheme(api, monkeypatch):

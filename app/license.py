@@ -1,39 +1,24 @@
 """
 Licence activation and the device lock.
 
-Two kinds of Pro key work:
-  - Keys from the captainmunar.com shop (CP-XXXXX-XXXXX-XXXXX-XXXXX).
-    They are checked by the licence server (see app/licence_server.py):
-    the server answers with a signed licence (a token) for this computer,
-    one computer per key. When the key is active on another computer,
-    the buyer is asked if it should move here (3 moves in 12 months).
-    Every start checks the token offline (it lasts 12 months). When it
-    is 30 days old or more it is renewed quietly in the background, and
-    once a day a silent check asks if it is still active. A refunded
-    licence, or one moved to another computer, ends Pro from the next
-    start of the program; nothing else ever does.
-  - Older keys bought on Gumroad before the shop opened. They still
-    activate the old way, below.
-
-The older Gumroad path (see README for the full writeup of what this does
-and doesn't protect against):
-  - First launch: user enters their license key, we call Gumroad's
-    license verify API with increment_uses_count=true.
-  - If Gumroad's returned "uses" count is 1, this is the first-ever
-    activation of this key anywhere -> save a local activation record
-    tying the key to a fingerprint of this machine.
-  - If "uses" is already > 1, this key was already activated on a
-    different device before -> refuse, tell the user plainly.
-  - Every later launch: if the local record exists and matches this
-    machine's fingerprint, skip the online check entirely (works fully
-    offline). Only re-verify online if the local record is missing or
-    doesn't match.
+Pro keys come from the captainmunar.com shop (CP-XXXXX-XXXXX-XXXXX-XXXXX).
+They are checked by the licence server (see app/licence_server.py):
+the server answers with a signed licence (a token) for this computer,
+one computer per key. When the key is active on another computer, the
+buyer is asked if it should move here (3 moves in 12 months). The
+server then emails a 6-digit code to the buyer; the move is made when
+that code is typed here. The first activation needs no code.
+Every start checks the token offline (it lasts 12 months). When it is
+30 days old or more it is renewed quietly in the background, and once a
+day a silent check asks if it is still active. A refunded licence, or
+one moved to another computer, ends Pro from the next start of the
+program; nothing else ever does. Nothing but a shop key is a licence
+key: any other text is refused without a call.
 """
 import hashlib
 import json
 import logging
 import os
-import re
 import sys
 import time
 import uuid
@@ -41,35 +26,23 @@ from pathlib import Path
 
 import threading
 
-import requests
-
 from app import licence_server
 from app.net import HardTimeoutError, WorkerCallError, run_worker_subprocess
 
 log = logging.getLogger(__name__)
 
-GUMROAD_VERIFY_URL = "https://api.gumroad.com/v2/licenses/verify"
-
 # Ceiling enforced on the isolated worker subprocess that actually makes
-# this call -- see app/net.py for why it has to be a separate process
+# a call to the licence server -- see app/net.py for why it has to be a separate process
 # (not just a thread) and app/worker.py for the subprocess entry point.
 # Without this, a hung DNS lookup or an AV product suspending the
 # process making the call left the activation screen frozen indefinitely
 # with no way to recover short of force-closing the app.
 VERIFY_HARD_TIMEOUT_SECONDS = 20
 
-# Filled in once the Gumroad product exists — see README "Gumroad setup".
-GUMROAD_PRODUCT_ID = "axdBgHZYRxhe_DwQrVCwog=="
-
-# A Gumroad licence key is four groups of 8 hex digits
-# (85DB562A-C11D4B06-A2335A6B-8C079166).
-GUMROAD_KEY_PATTERN = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{8}){3}")
-
 # Up to 2.2.0 an owner code could unlock Pro without a licence key. Such
-# a record (no server token, a key that is neither a shop key nor a
-# Gumroad key) keeps Pro for this many days from the first start of a
-# newer version, with one line in Settings > Licence. Then it counts as
-# no licence.
+# a record (no server token, a key that is not a shop key) keeps Pro for
+# this many days from the first start of a newer version, with one line
+# in Settings > Licence. Then it counts as no licence.
 OWNER_CODE_GRACE_DAYS = 30
 OWNER_CODE_LINE = ("This computer was unlocked with an owner code. "
                    "Enter a licence key before {date} to keep Pro.")
@@ -103,6 +76,9 @@ PRO_PRICE_TEXT = "USD 12, one payment"
 SHOP_PRODUCT = "carmenpdf"
 SHOP_KEY_PREFIX = "CP"
 SHOP_PLATFORM = "windows"
+# The name in the subject of the email with the move code.
+PRO_NAME = "Carmen PDF Pro"
+PROGRAM_NAME = "Carmen PDF"
 UNREACHABLE_MESSAGE = (
     "Could not reach the licence server to check your key. Check your internet "
     "connection and try again."
@@ -123,14 +99,20 @@ class MoveQuestion(LicenseError):
     activate(key, move=True)."""
 
 
-class KeyRefused(LicenseError):
-    """The key server answered that the key is not good. The user gets
-    the program's own sentence; the server's sentence (in its own
-    words and spelling) is kept in server_text for the log only."""
+class CodeNeeded(LicenseError):
+    """The buyer said yes to the move and the server wants the emailed
+    6-digit code first: ask for it with request_move_code(key)."""
 
-    def __init__(self, server_text: str = ""):
-        super().__init__(INVALID_KEY_MESSAGE)
-        self.server_text = server_text
+
+class MoveCodeError(LicenseError):
+    """An answer while the licence is moved here with a code. stops:
+    another code cannot help (only Cancel is left). clear: the code box
+    is emptied (the code is used up or has run out)."""
+
+    def __init__(self, message: str, stops: bool = False, clear: bool = False):
+        super().__init__(message)
+        self.stops = stops
+        self.clear = clear
 
 
 def migrate_old_app_data(old_dirs, new_dir: Path) -> list[str]:
@@ -228,17 +210,25 @@ def _load_activation() -> dict | None:
         return None
 
 
+def _write_record(data: dict) -> None:
+    f = _activation_file()
+    tmp = f.with_name(f.name + ".saving")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, f)
+
+
 def _save_activation(license_key: str, fingerprint: str, token: str | None = None,
                      ended: str | None = None) -> None:
     data = {"license_key": license_key, "fingerprint": fingerprint}
     if token:
         data["token"] = token
+        # The latest time seen stays with the licence (see "clock" below).
+        seen = _seen if _seen is not None else _seen_of(_load_activation())
+        if seen is not None:
+            data["seen"] = int(seen)
     if ended:
         data["ended"] = ended
-    f = _activation_file()
-    tmp = f.with_name(f.name + ".saving")
-    tmp.write_text(json.dumps(data), encoding="utf-8")
-    os.replace(tmp, f)
+    _write_record(data)
 
 
 def _remove_activation() -> None:
@@ -246,6 +236,134 @@ def _remove_activation() -> None:
         _activation_file().unlink()
     except OSError:
         pass
+
+
+# --- the clock ---------------------------------------------------------------
+# Offline, Pro lasts until the end date in the token. Without the lines
+# below, setting the computer's clock back would stretch that for ever.
+# The program remembers the latest time it has seen ("seen" in the
+# licence file: its own clock at each start and every hour, or the
+# server's time from any answer). A start with the clock more than 48
+# hours behind that pauses Pro for this start; nothing is deleted. The
+# file can be edited by a determined user: this stops the easy trick of
+# turning the clock back, it is not meant to be unbreakable.
+
+# The latest time seen, once this session has set or read it.
+_seen: float | None = None
+# The clock was more than 48 hours behind at this start: Pro is paused.
+_clock_back = False
+
+
+def _number(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if value == value and abs(value) < 1e12 else None
+
+
+def _seen_of(record: dict | None) -> float | None:
+    return _number((record or {}).get("seen"))
+
+
+def _keep_seen(seen: float) -> None:
+    """Remembers the time, in the licence file too when there is a shop
+    licence (a free version that never had a key gets no file)."""
+    global _seen
+    _seen = float(seen)
+    try:
+        record = _load_activation()
+        if record and record.get("token"):
+            _write_record(dict(record, seen=int(seen)))
+    except OSError:
+        pass  # a full or locked disk must never cost Pro in this session
+
+
+def _latest_seen(now: float) -> float | None:
+    """The latest time this computer has certainly passed: the
+    remembered time, or the issue time of the token (it comes from the
+    server) when that is later."""
+    record = _load_activation() or {}
+    latest = _seen if _seen is not None else _seen_of(record)
+    payload = _genuine_token(record.get("token"), now)
+    iat = _number((payload or {}).get("iat"))
+    if iat is not None and (latest is None or iat > latest):
+        latest = iat
+    return latest
+
+
+def _genuine_token(token, now: float) -> dict | None:
+    """The token's contents when it is genuine and for this program and
+    this computer; its end date is not looked at."""
+    if not token:
+        return None
+    return licence_server.check_token(token, SHOP_PRODUCT, get_machine_fingerprint(), now,
+                                      public_b64=licence_server.PUBLIC_KEY_B64, allow_expired=True)
+
+
+def note_local_time(now: float | None = None) -> None:
+    """The local clock moved on: remember it (at the start, then every
+    hour). A clock that is behind the remembered time changes nothing."""
+    now = time.time() if now is None else now
+    seen = _seen if _seen is not None else _seen_of(_load_activation())
+    if seen is not None and now <= seen:
+        return
+    _keep_seen(now)
+
+
+def check_clock(now: float | None = None) -> bool:
+    """Once at the start. True when the clock is more than 48 hours
+    behind the latest time seen: Pro pauses for this start, the key and
+    the token stay. Otherwise the remembered time moves on."""
+    global _seen, _clock_back
+    now = time.time() if now is None else now
+    record = _load_activation() or {}
+    _seen = _seen_of(record)
+    genuine = _genuine_token(record.get("token"), now) is not None
+    latest = _latest_seen(now)
+    _clock_back = bool(genuine and latest is not None
+                       and now < latest - licence_server.CLOCK_SLACK_SECONDS)
+    if _clock_back:
+        _seen = latest  # in this session only: the file is not changed
+    else:
+        note_local_time(now)
+    return _clock_back
+
+
+def clock_is_back() -> bool:
+    return _clock_back
+
+
+def _heard(data, now: float | None = None) -> None:
+    """Any answer from the licence server. "_date" is the server's time
+    (see licence_server.post); without one the local clock is used. A
+    remembered time more than 48 hours ahead of the server's (the clock
+    was set forward once) is put right, so that never pauses Pro later.
+    Pro paused for a clock set back comes back at once when the clock
+    agrees with the corrected time."""
+    global _clock_back
+    now = time.time() if now is None else now
+    srv = _number(data.get("_date")) if isinstance(data, dict) else None
+    if srv is None:
+        note_local_time(now)
+        return
+    seen = _latest_seen(now) if _clock_back else (_seen if _seen is not None else _seen_of(_load_activation()))
+    if seen is None or srv > seen or seen - srv > licence_server.CLOCK_SLACK_SECONDS:
+        seen = srv
+    _keep_seen(seen)
+    if _clock_back and now >= seen - licence_server.CLOCK_SLACK_SECONDS:
+        _clock_back = False
+        log.info("The clock agrees with the licence server again: Pro is back")
+
+
+def _shop_call(path: str, body: dict, now: float | None = None) -> dict:
+    """One call to the licence server (in the worker), and the time of
+    its answer noted. Raises what _shop_via_worker raises."""
+    result = _shop_via_worker(path, body)
+    if isinstance(result, dict) and result.get("ok"):
+        try:
+            _heard(result.get("data"), now)
+        except Exception:
+            log.exception("noting the server's time failed")
+    return result
 
 
 def _token_payload(token, now: float | None = None) -> dict | None:
@@ -261,13 +379,11 @@ def _token_payload(token, now: float | None = None) -> dict | None:
 
 def is_owner_code_record(record: dict | None) -> bool:
     """True for a record saved by the owner code of 2.2.0 and older: no
-    server token, and the key is neither a shop key nor a Gumroad key."""
+    server token, and the key is not a shop key."""
     if not record or record.get("token"):
         return False
     key = str(record.get("license_key", "")).strip()
-    if licence_server.looks_like_shop_key(key, SHOP_KEY_PREFIX):
-        return False
-    return GUMROAD_KEY_PATTERN.fullmatch(key) is None
+    return not licence_server.looks_like_shop_key(key, SHOP_KEY_PREFIX)
 
 
 def owner_code_until(record: dict, now: float | None = None) -> float:
@@ -299,93 +415,20 @@ def has_valid_local_activation(now: float | None = None) -> bool:
     """True if this machine already has a matching activation record —
     no internet needed. This is what makes every launch after the first
     work fully offline. A shop key needs a good signed token for this
-    computer; an older Gumroad key needs the computer's fingerprint to
-    match. A record of the old owner code also needs the fingerprint,
-    and works only until its end date (see owner_code_until)."""
+    computer. A record of the old owner code needs the computer's
+    fingerprint to match, and works only until its end date (see
+    owner_code_until)."""
     now = time.time() if now is None else now
     record = _load_activation()
     if not record:
         return False
     if record.get("token") or licence_server.looks_like_shop_key(record.get("license_key", ""), SHOP_KEY_PREFIX):
+        if _clock_back:
+            return False  # paused for this start (see check_clock)
         return _token_payload(record.get("token"), now) is not None
     if record.get("fingerprint") != get_machine_fingerprint():
         return False
-    if is_owner_code_record(record):
-        return now < owner_code_until(record, now)
-    return True
-
-
-def _do_gumroad_request(license_key: str) -> dict:
-    """The actual Gumroad HTTP call plus response validation. Runs
-    inside the isolated worker subprocess in production (see
-    verify_license_online / app/worker.py) -- kept as a standalone
-    function so it's also directly unit-testable without spawning
-    anything."""
-    license_key = (license_key or "").strip()
-    if not license_key:
-        raise LicenseError(NO_KEY_MESSAGE)
-
-    try:
-        resp = requests.post(
-            GUMROAD_VERIFY_URL,
-            data={
-                "product_id": GUMROAD_PRODUCT_ID,
-                "license_key": license_key,
-                "increment_uses_count": "true",
-            },
-            timeout=15,
-        )
-    except requests.RequestException as e:
-        raise LicenseError(
-            "Could not reach the licence server to check your key. Check your internet "
-            "connection and try again."
-        ) from e
-
-    try:
-        data = resp.json()
-    except ValueError as e:
-        raise LicenseError("Unexpected answer from the licence server. Please try again.") from e
-
-    if not data.get("success"):
-        raise KeyRefused(str(data.get("message") or ""))
-
-    return data
-
-
-def _verify_via_worker(license_key: str) -> dict:
-    """Indirection point so tests can bypass the real subprocess spawn
-    (see tests/test_license.py) while production always goes through
-    the isolated worker -- see run_worker_subprocess for why."""
-    return run_worker_subprocess("verify-license", [license_key], timeout=VERIFY_HARD_TIMEOUT_SECONDS)
-
-
-def verify_license_online(license_key: str) -> dict:
-    license_key = (license_key or "").strip()
-    if not license_key:
-        raise LicenseError(NO_KEY_MESSAGE)
-
-    try:
-        result = _verify_via_worker(license_key)
-    except HardTimeoutError as e:
-        raise LicenseError(
-            "Could not reach the licence server to check your key (timed out). This can "
-            "happen when antivirus or security software holds up the internet "
-            "connection. Check your connection and try again."
-        ) from e
-    except WorkerCallError as e:
-        raise LicenseError(
-            "The key could not be checked. Check your internet connection and try again."
-        ) from e
-
-    if not result.get("ok"):
-        if result.get("refused"):
-            # The server's own sentence goes to the log, never the key.
-            said = str(result.get("server_text") or "").replace(license_key, "[key]")
-            log.info("The key server did not accept the key. Its answer: %s", said[:300])
-            raise LicenseError(INVALID_KEY_MESSAGE)
-        raise LicenseError(result.get("error") or INVALID_KEY_MESSAGE)
-
-    return result["data"]
+    return now < owner_code_until(record, now)
 
 
 def _shop_via_worker(path: str, body: dict) -> dict:
@@ -395,14 +438,33 @@ def _shop_via_worker(path: str, body: dict) -> dict:
     return run_worker_subprocess("shop-call", [path, json.dumps(body)], timeout=VERIFY_HARD_TIMEOUT_SECONDS)
 
 
-def _activate_shop_key(license_key: str, move: bool = False) -> None:
+def _activate_shop_key(license_key: str, move: bool = False, code: str | None = None) -> None:
     fingerprint = get_machine_fingerprint()
     body = {"key": license_key, "mid": fingerprint, "platform": SHOP_PLATFORM, "product": SHOP_PRODUCT}
     if move:
         # Only after the buyer said yes to moving the licence here.
         body["move"] = True
+    body["caps"] = list(licence_server.MOVE_CAPS)
+    with_code = bool(move and code)
+    if with_code:
+        body["code"] = code
+    if with_code:
+        try:
+            result = _shop_call("/api/activate", body)
+        except (HardTimeoutError, WorkerCallError) as e:
+            raise MoveCodeError(licence_server.MOVE_CODE_OFFLINE) from e
+        if not result.get("ok"):
+            raise MoveCodeError(licence_server.MOVE_CODE_OFFLINE)
+    else:
+        result = _call_for_key("/api/activate", body)
+    _finish_activation(license_key, fingerprint, result, move, with_code)
+
+
+def _call_for_key(path: str, body: dict) -> dict:
+    """The plain activation's call, with its own sentences when the
+    server cannot be reached."""
     try:
-        result = _shop_via_worker("/api/activate", body)
+        result = _shop_call(path, body)
     except HardTimeoutError as e:
         raise LicenseError(
             "Could not reach the licence server to check your key (timed out). This can "
@@ -413,20 +475,30 @@ def _activate_shop_key(license_key: str, move: bool = False) -> None:
         raise LicenseError(UNREACHABLE_MESSAGE) from e
     if not result.get("ok"):
         raise LicenseError(UNREACHABLE_MESSAGE)
+    return result
 
+
+def _finish_activation(license_key: str, fingerprint: str, result: dict, move: bool, with_code: bool) -> None:
     code = int(result.get("status") or 0)
-    data = result.get("data") or {}
+    data = result.get("data")
+    data = data if isinstance(data, dict) else {}
     token = data.get("token")
     if code == 200 and token and _token_payload(token) is not None:
         _save_activation(license_key, fingerprint, token)
         _clear_notice()
         return
+    if with_code:
+        raise MoveCodeError(licence_server.move_code_line(code, data),
+                            stops=licence_server.move_code_stops(code, data),
+                            clear=data.get("error") == "code_dead")
     if code == 409 and data.get("error") == "seats" and "can_move" in data and not move:
         # Active on another computer: ask, or say when a move is possible.
         question = licence_server.move_question(data)
         if question:
             raise MoveQuestion(question)
         raise LicenseError(licence_server.move_refused(data))
+    if code == 409 and data.get("error") == "code_needed" and move:
+        raise CodeNeeded(str(data.get("message") or "").strip()[:300])
     message = str(data.get("message") or "").strip()
     if 400 <= code < 500 and message:
         # The server's sentences are written for the user already
@@ -436,30 +508,61 @@ def _activate_shop_key(license_key: str, move: bool = False) -> None:
     raise LicenseError("Unexpected answer from the licence server. Please try again.")
 
 
-def activate(license_key: str, move: bool = False) -> None:
+def request_move_code(license_key: str) -> str | None:
+    """Asks the server to email the 6-digit code for moving the licence
+    to this computer. Returns the masked address the code went to, or
+    None when no code is needed (this computer holds the place, or a
+    place is free: just activate). Raises MoveCodeError with the
+    sentence to show."""
+    license_key = (license_key or "").strip()
+    body = {"key": license_key, "mid": get_machine_fingerprint(),
+            "platform": SHOP_PLATFORM, "product": SHOP_PRODUCT}
+    try:
+        result = _shop_call("/api/movecode", body)
+    except (HardTimeoutError, WorkerCallError) as e:
+        raise MoveCodeError(licence_server.MOVE_CODE_OFFLINE) from e
+    if not result.get("ok"):
+        raise MoveCodeError(licence_server.MOVE_CODE_OFFLINE)
+    code = int(result.get("status") or 0)
+    data = result.get("data")
+    data = data if isinstance(data, dict) else {}
+    if code == 200:
+        if data.get("needed") is False:
+            return None
+        to = data.get("to")
+        if data.get("ok") is True and isinstance(to, str) and to.strip():
+            return to.strip()[:80]
+        raise MoveCodeError(licence_server.MOVE_CODE_OFFLINE)
+    raise MoveCodeError(licence_server.move_code_line(code, data),
+                        stops=licence_server.move_code_stops(code, data))
+
+
+def activate(license_key: str, move: bool = False, code: str | None = None) -> None:
     """
     Full first-launch activation. Raises LicenseError with a message safe
     to show directly to the user on any failure, and MoveQuestion when
     the key is active on another computer and can move here. move=True
-    only after the buyer said yes to that question.
+    only after the buyer said yes to that question; the server then
+    answers CodeNeeded. code: the 6 digits from the email, with move
+    (typed text is cleaned here: spaces out, exactly 6 digits or a
+    MoveCodeError without any call).
     """
     license_key = (license_key or "").strip()
 
     if licence_server.looks_like_shop_key(license_key, SHOP_KEY_PREFIX):
+        if code is not None:
+            digits = licence_server.clean_code(code)
+            if digits is None:
+                raise MoveCodeError(licence_server.code_problem(code))
+            _activate_shop_key(license_key, move=True, code=digits)
+            return
         _activate_shop_key(license_key, move=move)
         return
 
-    # An older key bought on Gumroad before the shop opened.
-    data = verify_license_online(license_key)
-    uses = data.get("uses", 1)
-
-    if uses is not None and uses > 1:
-        raise LicenseError(
-            "This licence is already active on another computer. "
-            "Buy another licence if you need it on a second computer."
-        )
-
-    _save_activation(license_key, get_machine_fingerprint())
+    if not license_key:
+        raise LicenseError(NO_KEY_MESSAGE)
+    # Not a shop key: no call is made for it.
+    raise LicenseError(INVALID_KEY_MESSAGE)
 
 
 def _mark_ended(token: str, reason: str) -> bool:
@@ -490,7 +593,7 @@ def renew_quietly(now: float | None = None) -> str:
     if payload is not None and not licence_server.renew_due(payload, now):
         return "none"
     try:
-        result = _shop_via_worker("/api/renew", {"token": token, "key": record.get("license_key", "")})
+        result = _shop_call("/api/renew", {"token": token, "key": record.get("license_key", "")}, now)
     except (HardTimeoutError, WorkerCallError):
         return "error"
     if not result.get("ok"):
@@ -535,7 +638,7 @@ def check_quietly(now: float | None = None) -> str:
     now = time.time() if now is None else now
     record = _load_activation()
     if not record or not record.get("token") or record.get("ended"):
-        return "none"  # no shop licence (older keys skip the check)
+        return "none"  # no shop licence
     token = record["token"]
     payload = _token_payload(token, now)
     if payload is None:
@@ -544,12 +647,15 @@ def check_quietly(now: float | None = None) -> str:
     last, tried = float(state.get("last", 0) or 0), float(state.get("tried", 0) or 0)
     if last > now or tried > now:  # clock set back
         last = tried = 0
-    if now - last < licence_server.CHECK_EVERY_SECONDS or now - tried < licence_server.CHECK_RETRY_SECONDS:
+    # While Pro is paused for the clock, the check is not held back by
+    # the once-a-day rule: its answer carries the server's time.
+    if ((now - last < licence_server.CHECK_EVERY_SECONDS and not _clock_back)
+            or now - tried < licence_server.CHECK_RETRY_SECONDS):
         return "none"
     body = {"key": record.get("license_key", ""), "mid": payload["mid"],
             "platform": SHOP_PLATFORM, "product": SHOP_PRODUCT}
     try:
-        result = _shop_via_worker("/api/check", body)
+        result = _shop_call("/api/check", body, now)
     except (HardTimeoutError, WorkerCallError):
         result = {}
     if not result.get("ok") or int(result.get("status") or 0) != 200:
@@ -563,18 +669,24 @@ def check_quietly(now: float | None = None) -> str:
     return "ok"
 
 
-def begin_session() -> str | None:
+def begin_session(now: float | None = None) -> str | None:
     """Called once when the program starts, before anything asks for
     the plan. A licence the server ended during an earlier session
     switches off now: the record is removed and one neutral sentence is
     kept for the licence screen. Returns that sentence when it happened
-    at this start, else None. Never raises."""
+    at this start. Then the clock is looked at (see check_clock): with
+    the clock set back, Pro pauses for this start and the line about it
+    is returned (at every such start). Else None. Never raises."""
     try:
         record = _load_activation()
         if not record or record.get("ended") not in ("refunded", "freed"):
+            if check_clock(now):
+                log.info("The clock is behind the latest time seen: Pro is paused for this start")
+                return licence_server.clock_back_line(PROGRAM_NAME)
             return None
         reason = record["ended"]
         _remove_activation()
+        check_clock(now)  # no licence any more: nothing is paused
         (app_data_dir() / NOTICE_FILENAME).write_text(json.dumps({"reason": reason}), encoding="utf-8")
         log.info("Pro ended at this start (%s)", reason)
         return licence_server.ended_line(reason)
@@ -597,16 +709,19 @@ def licence_lines(now: float | None = None) -> dict:
       renew_line    the 12 months offline have passed: go online once
       notice        Pro ended at a start (refunded, or now on another computer)
       can_move_away a shop licence is active here ("Move to another computer")
-      owner_line    Pro from the old owner code, until a date"""
+      owner_line    Pro from the old owner code, until a date
+      clock_line    Pro is paused: the clock is set back"""
     now = time.time() if now is None else now
     out = {"offline_line": "", "renew_line": "", "notice": "", "can_move_away": False,
-           "owner_line": ""}
+           "owner_line": "", "clock_line": ""}
     try:
         record = _load_activation() or {}
         token = record.get("token")
         if is_owner_code_record(record):
             if has_valid_local_activation(now):
                 out["owner_line"] = owner_code_line(owner_code_until(_load_activation() or record, now))
+        elif token and _clock_back and _genuine_token(token, now) is not None:
+            out["clock_line"] = licence_server.clock_back_line(PROGRAM_NAME)
         elif token:
             payload = _token_payload(token, now)
             if payload is not None:
@@ -641,7 +756,7 @@ def move_away() -> str:
     mid = payload["mid"] if payload else get_machine_fingerprint()
     body = {"key": record.get("license_key", ""), "mid": mid, "platform": SHOP_PLATFORM}
     try:
-        result = _shop_via_worker("/api/release", body)
+        result = _shop_call("/api/release", body)
     except (HardTimeoutError, WorkerCallError) as e:
         raise LicenseError(UNREACHABLE_MESSAGE) from e
     if not result.get("ok"):
@@ -659,6 +774,10 @@ def move_away() -> str:
 
 
 def _background_round() -> None:
+    try:
+        note_local_time()
+    except Exception:
+        log.exception("noting the time failed")
     for name, fn in (("renewal", renew_quietly), ("daily check", check_quietly)):
         try:
             log.info("licence %s: %s", name, fn())

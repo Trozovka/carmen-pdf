@@ -1,7 +1,7 @@
 import { forgetDocument, loadCurrentDocument, getLoadedDocument, pictureCounts, releasePagePictures } from './pdf-view.js';
 import { fileToBase64 } from './tool-helpers.js';
 import { setupSettings, proAllowed } from './settings.js';
-import { closeModal, modalIsOpen, passwordDialog } from './modal.js';
+import { closeModal, modalIsOpen, passwordDialog, updateNotice } from './modal.js';
 import { TOOLS, nextStepText, plural, toolIsAvailable } from './util.js';
 
 const APP_NAME = 'Carmen PDF';
@@ -359,9 +359,7 @@ async function checkForUpdates(silentIfNoUpdate) {
   }
 
   if (result.status === 'update_available') {
-    const openPage = window.confirm(
-      `A new version of ${APP_NAME} is ready: ${result.latest_version}.\n\nOpen the download page?`,
-    );
+    const openPage = await updateNotice(APP_NAME, String(result.latest_version || ''));
     if (openPage && result.url) {
       await window.pywebview.api.open_external_url(result.url);
     }

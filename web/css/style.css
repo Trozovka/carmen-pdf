@@ -143,6 +143,25 @@ input[type="radio"], input[type="checkbox"] {
   -webkit-user-drag: none;
 }
 
+/* the program's icon beside the name (About, the new-version notice) */
+.about-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 14px;
+}
+
+.about-head .about-logo, .about-head h2 {
+  margin: 0;
+}
+
+.app-icon {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 11px;
+}
+
 .about-logo {
   display: block;
   height: 32px;

@@ -7,6 +7,9 @@ use.
     name go to /api/activate. The server answers with a signed licence
     (a token). One computer per key; the buyer can move the licence to
     a new computer himself (3 times in 12 months, 30 days apart).
+    The first activation needs the key only. A move to this computer
+    also needs a 6-digit code the server emails to the buyer
+    (/api/movecode, then /api/activate with the code).
   - Every start after that: the token is checked here, offline, with the
     server's public key (Ed25519). Nobody but the server can make one.
     A token lasts 12 months; from 60 days before its end the licence
@@ -17,6 +20,9 @@ use.
   - Pro ends only on a clear "refunded" or "freed" answer, and only from
     the next start of the program, never in the middle of a session.
     No answer, an error, a timeout or "unknown" changes nothing.
+  - The program remembers the latest time it has seen (its own clock or
+    the server's). A clock set back more than 48 hours against that
+    pauses Pro for that start; nothing is deleted.
 
 The rules and the sentences are the same in TrimStab, PassPlan, Carmen
 PDF and Carmen Resizer (server: CONTRACT-licence-rules-2026-12.md).
@@ -31,6 +37,8 @@ import hashlib
 import json
 import math
 import os
+import re
+from email.utils import parsedate_to_datetime
 
 SERVER_URL = "https://licence.captainmunar.com"
 # The sandbox copy of the server, for test builds only: start the program
@@ -44,6 +52,12 @@ WARN_DAYS_DEFAULT = 60       # tokens made before the "wd" field
 CHECK_EVERY_SECONDS = 86400  # the silent check: at most once a day
 CHECK_RETRY_SECONDS = 3600   # no answer: try again an hour later
 MOVES_PER_YEAR = 3
+# Sent with every activation: this program can ask for and send the
+# emailed move code.
+MOVE_CAPS = ["movecode"]
+# How far the computer's clock may be behind the latest time the program
+# has seen before Pro pauses (time zones, a clock put right by hand).
+CLOCK_SLACK_SECONDS = 48 * 3600
 
 # The sentences the buyer reads. Same words in all four programs.
 CONTACT = "hello@captainmunar.com"
@@ -67,6 +81,28 @@ RELEASE_DONE = "This computer now has the free version. Enter the key on the new
 PRIVACY_LINE = ("When online, the program checks once a day that the licence is still "
                 "active. It sends only the licence key and a scrambled code made from "
                 "this computer's ID.")
+CLOCK_BACK_LINE = ("The computer's clock looks set back. Set the date and time right, "
+                   "then start {program} again. If they are right, go online once and "
+                   "{program} puts it right by itself.")
+# The move to this computer with the emailed code.
+CODE_TITLE = "Type the code from the email"
+CODE_TEXT = ("We sent a 6-digit code to {to}, the email address used for the purchase. "
+             "Type it here. It is good for 24 hours. Not in your inbox? Look under "
+             "Updates, Promotions or Spam. The subject is \"Your code to move {pro}\".")
+CODE_HINT = "6 digits"
+CODE_MOVE = "Move the licence"
+CODE_AGAIN = "Send the code again"
+CODE_SENT_AGAIN = "A new code was sent. Use the newest email."
+CODE_EMPTY = "Type the 6-digit code from the email."
+CODE_NOT_SIX = "The code has 6 digits. Check the email and type it again."
+MOVE_CODE_LOCKED = "This key is locked. Write to hello@captainmunar.com."
+MOVE_CODE_RATE = "Too many tries. Wait an hour, then try again."
+MOVE_CODE_OFFLINE = ("No connection to the licence server. Try again when you are online. "
+                     "Nothing changes on the other computer.")
+MOVE_CODE_DEAD = 'This code no longer works. Press "Send the code again" for a new code.'
+MOVE_CODE_WRONG = "That code is not right. Check the email and type it again."
+MOVE_CODE_MAIL = "The email with the code could not be sent."
+UNEXPECTED_ANSWER = "Unexpected answer from the licence server. Please try again."
 LOST_KEY_URL = "https://captainmunar.com/trimstab/thanks.html"
 LOST_KEY_BUTTON = "Send email in case you lost your keys"
 
@@ -266,10 +302,77 @@ def move_refused(data: dict) -> str:
         return MOVES_USED
 
 
+def clean_code(text) -> str | None:
+    """The 6 digits of the emailed code, or None. Spaces and hyphens
+    (a code pasted as "123 456") are taken out; anything else that is
+    not exactly 6 digits is refused here, before any call."""
+    t = re.sub(r"[\s\-]", "", str(text or ""))
+    return t if re.fullmatch(r"[0-9]{6}", t) else None
+
+
+def code_problem(text) -> str:
+    """What to say about a code that clean_code refused."""
+    return CODE_EMPTY if not str(text or "").strip() else CODE_NOT_SIX
+
+
+def code_text(to: str, pro: str) -> str:
+    return CODE_TEXT.format(to=str(to)[:80], pro=pro)
+
+
+def clock_back_line(program: str) -> str:
+    return CLOCK_BACK_LINE.format(program=program)
+
+
+def move_code_line(status, data) -> str:
+    """One plain line for any answer of the server while the licence is
+    moved here with a code. An answer that is not the server's (a hotel
+    login page, an error page of a proxy) counts as no connection."""
+    data = data if isinstance(data, dict) else {}
+    err = data.get("error")
+    message = str(data.get("message") or "").strip()[:300]
+    if not err and not message:
+        return MOVE_CODE_OFFLINE
+    if status == 423 or err == "locked":
+        return MOVE_CODE_LOCKED
+    if status == 429 or err == "rate":
+        return MOVE_CODE_RATE
+    if err == "code_wrong":
+        left = data.get("tries_left")
+        if isinstance(left, int) and not isinstance(left, bool) and left >= 0:
+            return f"{MOVE_CODE_WRONG} Tries left: {left}."
+        return MOVE_CODE_WRONG
+    if err == "code_dead":
+        return MOVE_CODE_DEAD
+    if err == "mail":
+        say = message or MOVE_CODE_MAIL
+        return say if CONTACT in say else f"{say} Write to {CONTACT}."
+    if err == "seats" and data.get("can_move") is False:
+        return move_refused(data)
+    return message or UNEXPECTED_ANSWER
+
+
+def move_code_stops(status, data) -> bool:
+    """Answers after which another code cannot help: the code box
+    closes its buttons and only Cancel is left."""
+    data = data if isinstance(data, dict) else {}
+    return status == 423 or data.get("error") in ("locked", "moves", "move_wait", "seats", "revoked", "key")
+
+
+def header_time(text) -> int | None:
+    """Unix seconds of an HTTP Date header, or None."""
+    try:
+        d = parsedate_to_datetime(str(text))
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=datetime.timezone.utc)
+        return int(d.timestamp())
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def looks_like_shop_key(key: str, prefix: str) -> bool:
     """A key from the captainmunar.com shop starts with the product's two
-    letters (CP for Carmen PDF, CR for Carmen Resizer). Anything else is
-    an older Gumroad key."""
+    letters (CP for Carmen PDF, CR for Carmen Resizer). Nothing else is
+    a licence key."""
     k = "".join(ch for ch in str(key or "").upper() if ch.isalnum())
     return k.startswith(prefix) and len(k) == 22
 
@@ -280,7 +383,9 @@ def renew_due(payload: dict, now: float) -> bool:
 
 def post(path: str, body: dict, timeout=(8, 12)) -> tuple[int, dict]:
     """One call to the licence server: (status code, answer). Raises
-    requests.RequestException when the server cannot be reached."""
+    requests.RequestException when the server cannot be reached. The
+    time in the answer's Date header goes into the answer as "_date"
+    (Unix seconds); an answer without one has no "_date"."""
     import requests
 
     r = requests.post(server_url() + path, json=body, timeout=timeout)
@@ -288,4 +393,9 @@ def post(path: str, body: dict, timeout=(8, 12)) -> tuple[int, dict]:
         j = r.json()
     except ValueError:
         j = {}
-    return r.status_code, j if isinstance(j, dict) else {}
+    j = j if isinstance(j, dict) else {}
+    j.pop("_date", None)
+    t = header_time(r.headers.get("date")) if getattr(r, "headers", None) else None
+    if t is not None:
+        j["_date"] = t
+    return r.status_code, j

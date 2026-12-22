@@ -47,16 +47,16 @@ def _protected_pdf(folder, password="s3cret", name="locked.pdf"):
 
 def test_name_and_version():
     assert APP_NAME == "Carmen PDF"
-    assert APP_VERSION == "2.2.1"
+    assert APP_VERSION == "2.3.0"
 
 
 def test_version_is_the_same_in_every_file():
     root = Path(__file__).resolve().parent.parent
-    assert "AppVersion=2.2.1" in (root / "installer.iss").read_text()
-    assert "VersionInfoVersion=2.2.1.0" in (root / "installer.iss").read_text()
+    assert "AppVersion=2.3.0" in (root / "installer.iss").read_text()
+    assert "VersionInfoVersion=2.3.0.0" in (root / "installer.iss").read_text()
     info = (root / "version_info.txt").read_text()
-    assert "filevers=(2, 2, 1, 0)" in info and "u'ProductVersion', u'2.2.1.0'" in info
-    assert "prodvers=(2, 2, 1, 0)" in info and "u'FileVersion', u'2.2.1.0'" in info
+    assert "filevers=(2, 3, 0, 0)" in info and "u'ProductVersion', u'2.3.0.0'" in info
+    assert "prodvers=(2, 3, 0, 0)" in info and "u'FileVersion', u'2.3.0.0'" in info
 
 
 def test_installer_keeps_the_app_id_and_removes_the_old_program():
@@ -223,10 +223,15 @@ def test_app_data_dir_carries_the_old_activation_over_on_windows(tmp_path, monke
     assert (old / "activation.json").is_file()
 
 
-def test_licence_endpoints_are_unchanged():
-    # The licence itself is not touched in this version.
-    assert license_mod.GUMROAD_PRODUCT_ID == "axdBgHZYRxhe_DwQrVCwog=="
-    assert license_mod.GUMROAD_VERIFY_URL == "https://api.gumroad.com/v2/licenses/verify"
+def test_the_old_shop_is_gone_from_the_program():
+    root = Path(__file__).resolve().parent.parent
+    files = [root / "main.py", root / "README.md", root / "installer.iss", root / "requirements.txt"]
+    files += sorted((root / "app").glob("*.py")) + sorted((root / "web").glob("*.html"))
+    files += sorted((root / "web" / "js").rglob("*.js"))
+    for f in files:
+        assert "gumroad" not in f.read_text(encoding="utf-8").lower(), f.name
+    assert not hasattr(license_mod, "GUMROAD_PRODUCT_ID")
+    assert not hasattr(license_mod, "verify_license_online")
 
 
 # --- output folder and update key ---------------------------------------------

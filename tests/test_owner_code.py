@@ -1,7 +1,7 @@
 """The owner code is gone (2.2.1). No environment variable unlocks Pro.
 A record saved by the old owner code keeps Pro for 30 days from the
 first start of this version, with one line in Settings > Licence, then
-counts as no licence. Gumroad records and shop licences are unchanged."""
+counts as no licence. Shop licences are unchanged."""
 import json
 import os
 import subprocess
@@ -17,7 +17,7 @@ from tests.test_shop_licence import SHOP_KEY, make_token, setup  # noqa: F401
 
 DAY = 86400
 ROOT = Path(__file__).resolve().parent.parent
-GUMROAD_KEY = "0A1B2C3D-4E5F6A7B-8C9D0E1F-2A3B4C5D"
+OLD_SHOP_KEY = "0A1B2C3D-4E5F6A7B-8C9D0E1F-2A3B4C5D"  # the old shop's key form, made up
 # The shape of the old owner codes: 43 letters, digits, - and _
 OWNER_CODE = "Xy7_" + "a1B2-c3D4" * 4 + "e5f"
 
@@ -83,8 +83,8 @@ def test_owner_variables_set_give_no_pro(tmp_path):
 def test_record_kinds():
     fp = "f" * 64
     assert license_mod.is_owner_code_record({"license_key": OWNER_CODE, "fingerprint": fp})
-    assert not license_mod.is_owner_code_record({"license_key": GUMROAD_KEY, "fingerprint": fp})
-    assert not license_mod.is_owner_code_record({"license_key": GUMROAD_KEY.lower(), "fingerprint": fp})
+    # a record of the old shop's key form has no special place any more
+    assert license_mod.is_owner_code_record({"license_key": OLD_SHOP_KEY, "fingerprint": fp})
     assert not license_mod.is_owner_code_record({"license_key": SHOP_KEY, "fingerprint": fp})
     assert not license_mod.is_owner_code_record({"license_key": OWNER_CODE, "fingerprint": fp, "token": "t"})
     assert not license_mod.is_owner_code_record(None)
@@ -137,21 +137,29 @@ def test_owner_code_record_of_another_computer_gives_nothing(d):
 def test_entering_a_key_replaces_the_owner_code_record(d, monkeypatch):
     write(d, license_key=OWNER_CODE, fingerprint=license_mod.get_machine_fingerprint())
     license_mod.status()
-    monkeypatch.setattr(license_mod, "verify_license_online", lambda key: {"uses": 1})
-    license_mod.activate(GUMROAD_KEY)
-    assert read(d) == {"license_key": GUMROAD_KEY, "fingerprint": license_mod.get_machine_fingerprint()}
-    assert license_mod.status(time.time() + 400 * DAY)["plan"] == "pro"
+    token = make_token()
+    monkeypatch.setattr(license_mod, "_shop_via_worker",
+                        lambda path, body: {"ok": True, "status": 200, "data": {"token": token}})
+    license_mod.activate(SHOP_KEY)
+    assert read(d)["license_key"] == SHOP_KEY and read(d)["token"] == token
+    assert "owner_code_until" not in read(d)
+    assert license_mod.status(time.time() + 300 * DAY)["plan"] == "pro"
+    assert license_mod.licence_lines()["owner_line"] == ""
 
 
-# --- Gumroad records and shop licences: unchanged -------------------------------
+# --- a record of the old shop, and shop licences ---------------------------------
 
-def test_gumroad_record_unchanged_and_never_ends(d):
-    write(d, license_key=GUMROAD_KEY, fingerprint=license_mod.get_machine_fingerprint())
-    before = (d / license_mod.ACTIVATION_FILENAME).read_bytes()
-    for days in (0, 31, 400, 4000):
-        assert license_mod.status(time.time() + days * DAY)["plan"] == "pro"
-        assert license_mod.licence_lines(time.time() + days * DAY)["owner_line"] == ""
-    assert (d / license_mod.ACTIVATION_FILENAME).read_bytes() == before
+def test_a_record_with_a_key_of_the_old_shop_gets_the_same_30_days(d):
+    """Nobody bought on the old shop (records of October and December
+    2026). Should such a record exist all the same, it is not cut off at
+    once: it is treated like every other record without a server
+    licence."""
+    write(d, license_key=OLD_SHOP_KEY, fingerprint=license_mod.get_machine_fingerprint())
+    now = time.time()
+    assert license_mod.status(now)["plan"] == "pro"
+    assert license_mod.licence_lines(now)["owner_line"]
+    assert license_mod.status(now + 29 * DAY)["plan"] == "pro"
+    assert license_mod.status(now + 31 * DAY)["plan"] != "pro"
 
 
 def test_shop_licence_unchanged(setup):
