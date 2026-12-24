@@ -53,6 +53,91 @@ def test_key_from_another_computer_is_not_pro():
     assert license_mod.status(now)["plan"] == "free"
 
 
+# --- the second copy of the trial start date ---------------------------------
+
+def _trial_files():
+    return license_mod._trial_file(), license_mod._trial_copy_file()
+
+
+def test_first_start_writes_the_start_date_twice_and_calls_no_server(monkeypatch):
+    def no_call(*a, **k):
+        raise AssertionError("the trial never calls the server")
+    monkeypatch.setattr(license_mod, '_shop_via_worker', no_call)
+    now = 1_700_000_000.0
+    assert license_mod.status(now) == {"plan": "trial", "trial_days_left": 30}
+    main, copy = _trial_files()
+    assert main.parent != copy.parent and license_mod.app_data_dir() not in copy.parents
+    assert json.loads(main.read_text())["started"] == now
+    assert json.loads(copy.read_text())["started"] == now
+
+
+def test_deleting_one_copy_does_not_restart_the_trial():
+    now = 1_700_000_000.0
+    license_mod.status(now)
+    main, copy = _trial_files()
+    later = now + 31 * DAY
+    main.unlink()
+    assert license_mod.status(later) == {"plan": "free", "trial_days_left": 0}
+    assert json.loads(main.read_text())["started"] == now  # put back
+    copy.unlink()
+    assert license_mod.status(later) == {"plan": "free", "trial_days_left": 0}
+    assert json.loads(copy.read_text())["started"] == now
+
+
+def test_the_earlier_date_wins_and_both_copies_agree_again():
+    now = 1_700_000_000.0
+    license_mod.status(now)
+    main, copy = _trial_files()
+    # the plain file is given a later start by hand
+    main.write_text(json.dumps({"started": now + 25 * DAY}))
+    assert license_mod.status(now + 29.5 * DAY) == {"plan": "trial", "trial_days_left": 1}
+    assert license_mod.status(now + 30 * DAY)["plan"] == "free"
+    assert json.loads(main.read_text())["started"] == now
+    # the plain file is the earlier one: the copy follows it
+    main.write_text(json.dumps({"started": now - 10 * DAY}))
+    assert license_mod.status(now) == {"plan": "trial", "trial_days_left": 20}
+    assert json.loads(copy.read_text())["started"] == now - 10 * DAY
+    assert license_mod.status(now) == {"plan": "trial", "trial_days_left": 20}
+
+
+def test_trial_of_an_earlier_version_goes_on_unchanged():
+    now = _start_trial(12)  # only the plain file, as earlier versions wrote it
+    main, copy = _trial_files()
+    before = main.read_bytes()
+    assert not copy.exists()
+    assert license_mod.status(now) == {"plan": "trial", "trial_days_left": 18}
+    assert main.read_bytes() == before
+    assert json.loads(copy.read_text())["started"] == now - 12 * DAY
+
+
+def test_a_changed_or_borrowed_second_copy_ends_the_trial(monkeypatch):
+    now = 1_700_000_000.0
+    license_mod.status(now)
+    main, copy = _trial_files()
+    good = copy.read_text()
+    # the date in the copy changed by hand
+    copy.write_text(json.dumps(dict(json.loads(good), started=now + 20 * DAY)))
+    assert license_mod.status(now + DAY) == {"plan": "free", "trial_days_left": 0}
+    # not readable at all: free, not a crash
+    copy.write_text("not json")
+    assert license_mod.status(now + DAY) == {"plan": "free", "trial_days_left": 0}
+    # the genuine copy again: the trial goes on
+    copy.write_text(good)
+    assert license_mod.status(now + DAY) == {"plan": "trial", "trial_days_left": 29}
+    # a copy brought over from another computer
+    monkeypatch.setattr(license_mod, "get_machine_fingerprint", lambda: "9" * 64)
+    assert license_mod.status(now + DAY) == {"plan": "free", "trial_days_left": 0}
+
+
+def test_second_copy_that_cannot_be_written_never_costs_the_trial(tmp_path, monkeypatch):
+    blocker = tmp_path / "a-file-not-a-folder"
+    blocker.write_text("x")
+    monkeypatch.setattr(license_mod, "_trial_copy_file", lambda: blocker / "inside" / "start.json")
+    now = 1_700_000_000.0
+    assert license_mod.status(now) == {"plan": "trial", "trial_days_left": 30}
+    assert license_mod.status(now + 3 * DAY) == {"plan": "trial", "trial_days_left": 27}
+
+
 def _expire_trial(monkeypatch):
     monkeypatch.setattr(license_mod, "trial_days_left", lambda now=None: 0)
 

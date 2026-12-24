@@ -183,6 +183,13 @@ Resizer):
 - Nothing the program writes into your PDF files carries your name or
   email.
 
+## New in 2.3.1
+
+- Pro from the old shop works until 31 March 2027; for a key from the
+  new shop, write to hello@captainmunar.com.
+- The free trial keeps its start date safely. A key bought in the shop
+  works as before.
+
 ## New in 2.3.0
 
 - Pro can move to a new computer when the old one is lost: the program

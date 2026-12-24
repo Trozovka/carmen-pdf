@@ -363,6 +363,18 @@ def test_server_is_live_unless_the_sandbox_switch_is_set(monkeypatch):
     monkeypatch.setenv(ls.SERVER_SWITCH, "https://somewhere.example")
     assert ls.server_url() == "https://licence.captainmunar.com"
 
+def test_the_packed_program_never_uses_the_sandbox(monkeypatch):
+    """The program the installer puts on a computer (packed by
+    PyInstaller: sys.frozen is set) always talks to the live server."""
+    import sys
+    monkeypatch.setenv(ls.SERVER_SWITCH, "sandbox")
+    assert ls.server_url() == ls.SANDBOX_URL  # a run from the source
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert ls.server_url() == "https://licence.captainmunar.com"
+    for value in ("SANDBOX", " sandbox ", ls.SANDBOX_URL, "1"):
+        monkeypatch.setenv(ls.SERVER_SWITCH, value)
+        assert ls.server_url() == "https://licence.captainmunar.com"
+
 
 def test_lost_key_door_and_wording():
     assert ls.LOST_KEY_URL == "https://captainmunar.com/trimstab/thanks.html"

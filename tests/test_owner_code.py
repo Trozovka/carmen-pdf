@@ -16,6 +16,9 @@ from app import license as license_mod
 from tests.test_shop_licence import SHOP_KEY, make_token, setup  # noqa: F401
 
 DAY = 86400
+# A fixed day for the tests of the old records: they end for good on
+# license_mod.OLD_RECORD_LAST_DAY, whatever the day the tests run.
+NOW = time.mktime((2027, 1, 10, 12, 0, 0, 0, 0, -1))
 ROOT = Path(__file__).resolve().parent.parent
 OLD_SHOP_KEY = "0A1B2C3D-4E5F6A7B-8C9D0E1F-2A3B4C5D"  # the old shop's key form, made up
 # The shape of the old owner codes: 43 letters, digits, - and _
@@ -93,7 +96,7 @@ def test_record_kinds():
 # --- an old owner-code record ---------------------------------------------------
 
 def test_owner_code_record_keeps_pro_30_days_with_the_line(d):
-    now = time.time()
+    now = NOW
     started_trial(d, 400, now)
     write(d, license_key=OWNER_CODE, fingerprint=license_mod.get_machine_fingerprint())
 
@@ -120,7 +123,7 @@ def test_owner_code_record_keeps_pro_30_days_with_the_line(d):
 
 
 def test_owner_code_record_after_the_date_follows_the_trial_rules(d):
-    now = time.time()
+    now = NOW
     started_trial(d, 5, now)  # a trial with days left stays a trial
     write(d, license_key=OWNER_CODE, fingerprint=license_mod.get_machine_fingerprint(),
           owner_code_until=now - 1)
@@ -147,6 +150,59 @@ def test_entering_a_key_replaces_the_owner_code_record(d, monkeypatch):
     assert license_mod.licence_lines()["owner_line"] == ""
 
 
+# --- the fixed last day for records without a signed licence ------------------
+
+def test_last_day_is_one_fixed_date_in_the_program():
+    assert license_mod.OLD_RECORD_LAST_DAY == (2027, 3, 31)
+    end = license_mod.old_record_end()
+    assert time.localtime(end - 1)[:5] == (2027, 3, 31, 23, 59)
+    assert time.localtime(end)[:3] == (2027, 4, 1)
+
+
+def test_a_date_typed_into_the_record_cannot_pass_the_last_day(d):
+    end = license_mod.old_record_end()
+    write(d, license_key=OWNER_CODE, fingerprint=license_mod.get_machine_fingerprint(),
+          owner_code_until=end + 3650 * DAY)
+    started_trial(d, 400, NOW)
+    assert license_mod.status(NOW)["plan"] == "pro"
+    assert license_mod.status(end - 60)["plan"] == "pro"
+    assert license_mod.licence_lines(end - 60)["owner_line"].endswith("before 1 April 2027 to keep Pro.")
+    assert license_mod.status(end + 60) == {"plan": "free", "trial_days_left": 0}
+    assert license_mod.status(end + 3000 * DAY) == {"plan": "free", "trial_days_left": 0}
+    assert license_mod.licence_lines(end + 60)["owner_line"] == ""
+
+
+def test_a_record_first_seen_near_the_last_day_ends_on_it(d):
+    end = license_mod.old_record_end()
+    write(d, license_key=OWNER_CODE, fingerprint=license_mod.get_machine_fingerprint())
+    assert license_mod.status(end - 5 * DAY)["plan"] == "pro"
+    assert read(d)["owner_code_until"] == end
+    assert license_mod.status(end + 1)["plan"] != "pro"
+
+
+@pytest.mark.parametrize("key", [OWNER_CODE, OLD_SHOP_KEY, "x"])
+def test_after_the_last_day_such_a_record_gives_nothing(d, key):
+    """Also a record made by hand, and one whose date was taken out to
+    get a new 30 days."""
+    end = license_mod.old_record_end()
+    for extra in ({}, {"owner_code_until": "soon"}, {"owner_code_until": float("inf")},
+                  {"owner_code_until": end + 30 * DAY}):
+        write(d, license_key=key, fingerprint=license_mod.get_machine_fingerprint(), **extra)
+        started_trial(d, 400, end)
+        before = (d / license_mod.ACTIVATION_FILENAME).read_bytes()
+        assert license_mod.has_valid_local_activation(end + 1) is False
+        assert license_mod.status(end + 40 * DAY) == {"plan": "free", "trial_days_left": 0}
+        assert (d / license_mod.ACTIVATION_FILENAME).read_bytes() == before
+
+
+def test_a_signed_licence_is_not_touched_by_the_last_day(setup):
+    folder, _, _ = setup
+    end = license_mod.old_record_end()
+    write(folder, license_key=SHOP_KEY, fingerprint=license_mod.get_machine_fingerprint(),
+          token=make_token(iat=end + 10 * DAY))
+    assert license_mod.status(end + 20 * DAY)["plan"] == "pro"
+
+
 # --- a record of the old shop, and shop licences ---------------------------------
 
 def test_a_record_with_a_key_of_the_old_shop_gets_the_same_30_days(d):
@@ -155,7 +211,7 @@ def test_a_record_with_a_key_of_the_old_shop_gets_the_same_30_days(d):
     once: it is treated like every other record without a server
     licence."""
     write(d, license_key=OLD_SHOP_KEY, fingerprint=license_mod.get_machine_fingerprint())
-    now = time.time()
+    now = NOW
     assert license_mod.status(now)["plan"] == "pro"
     assert license_mod.licence_lines(now)["owner_line"]
     assert license_mod.status(now + 29 * DAY)["plan"] == "pro"

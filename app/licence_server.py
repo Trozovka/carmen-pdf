@@ -38,12 +38,15 @@ import json
 import math
 import os
 import re
+import sys
 from email.utils import parsedate_to_datetime
 
 SERVER_URL = "https://licence.captainmunar.com"
-# The sandbox copy of the server, for test builds only: start the program
-# with the variable CARMEN_LICENCE_SERVER=sandbox. No other address is
-# taken from outside.
+# The sandbox copy of the server, for the author's tests only: run the
+# program from its source with the variable CARMEN_LICENCE_SERVER=sandbox.
+# The packed program (the one the installer puts on a computer) never
+# looks at the variable: it always uses the live server. No other address
+# is taken from outside.
 SANDBOX_URL = "https://captainmunar-licence-sandbox.loadbook-licence-server.workers.dev"
 SERVER_SWITCH = "CARMEN_LICENCE_SERVER"
 PUBLIC_KEY_B64 = "e9qP8NODvKc8pb-RaEyNjFFYFtS0jVrDdNUdArBSK8c"
@@ -108,7 +111,11 @@ LOST_KEY_BUTTON = "Send email in case you lost your keys"
 
 
 def server_url() -> str:
-    """The live server; the sandbox only when the test switch says so."""
+    """The live server. The sandbox only in a run from the source with
+    the test switch set, never in the packed program (PyInstaller sets
+    sys.frozen there)."""
+    if getattr(sys, "frozen", False):
+        return SERVER_URL
     if os.environ.get(SERVER_SWITCH, "").strip().lower() == "sandbox":
         return SANDBOX_URL
     return SERVER_URL
