@@ -229,3 +229,11 @@ def test_no_file_stays_open_after_loading_or_running_a_tool(make_pdf):
     data = base64.b64encode(open(first_result, "rb").read()).decode()
     assert api.load_pdf_bytes("again.pdf", data)["ok"]
     assert api.load_pdf_bytes("again2.pdf", data)["ok"]  # second drop over the same temp file
+
+
+def test_a_start_date_given_as_a_whole_number_keeps_the_second_copy_good():
+    """Review of 24 Dec 2026: the second copy's check was made of the date
+    as it was given (1000) but checked against the date as read back
+    (1000.0), so a whole-number date ended the trial at the next start."""
+    assert license_mod.status(now=1_700_000_000) == {"plan": "trial", "trial_days_left": 30}
+    assert license_mod.status(now=1_700_000_000 + DAY) == {"plan": "trial", "trial_days_left": 29}

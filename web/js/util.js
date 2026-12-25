@@ -137,6 +137,8 @@ export function objectToOp(obj, pageIndex, scale) {
       font_family: obj.customFontFamily || 'Helvetica',
       bold: obj.fontWeight === 'bold',
       italic: obj.fontStyle === 'italic',
+      // only for text that runs down or up a turned page
+      ...(rightAngle(obj.angle) ? { angle: rightAngle(obj.angle) } : {}),
     };
   }
 
@@ -226,13 +228,25 @@ export function textIsOverEdge(obj, pageWidth, pageHeight, tolerance = 1) {
   if (typeof obj.getLineWidth === 'function' && lines.length) {
     widest = Math.max(...lines.map((_line, i) => obj.getLineWidth(i)));
   }
-  const right = obj.left + widest * (obj.scaleX || 1);
+  const across = widest * (obj.scaleX || 1);
   // the last baseline, as the backend checks it: the empty room under
   // the last line of the box may hang over the lower edge
   const room = (TEXT_LINE_STEP - TEXT_FIRST_BASELINE) * (obj.fontSize || 0);
-  const bottom = obj.top + ((obj.height || 0) - room) * (obj.scaleY || 1);
-  return obj.left < -tolerance || obj.top < -tolerance
-    || right > pageWidth + tolerance || bottom > pageHeight + tolerance;
+  const deep = ((obj.height || 0) - room) * (obj.scaleY || 1);
+  // text that runs down or up a turned page: the box turns about its top left
+  const rad = (rightAngle(obj.angle) * Math.PI) / 180;
+  const cos = Math.round(Math.cos(rad));
+  const sin = Math.round(Math.sin(rad));
+  const corners = [[0, 0], [across, 0], [0, deep], [across, deep]].map(([a, d]) => [
+    obj.left + a * cos - d * sin, obj.top + a * sin + d * cos]);
+  return corners.some(([x, y]) => x < -tolerance || y < -tolerance
+    || x > pageWidth + tolerance || y > pageHeight + tolerance);
+}
+
+// 0, 90, 180 or 270 (degrees clockwise); any other angle counts as 0.
+export function rightAngle(angle) {
+  const a = ((Math.round(Number(angle) || 0) % 360) + 360) % 360;
+  return [0, 90, 180, 270].includes(a) ? a : 0;
 }
 
 // All objects of all pages, in page order. pages: [{ pageIndex, scale, objects }]

@@ -317,3 +317,16 @@ def test_post_notes_the_servers_time_and_never_trusts_a_date_in_the_body(monkeyp
     assert ls.post("/api/check", {}) == (200, {})
     answers.append(Answer({"date": "Mon, 01 Mar 2027 00:00:00 GMT"}, ["a list"]))
     assert ls.post("/api/check", {}) == (200, {"_date": 1803859200})
+
+
+def test_damaged_activation_file_does_not_block_activation(tmp_path, monkeypatch):
+    """A licence file with bytes that are not UTF-8, or JSON that is not an
+    object, reads as no record, so a new activation can still be saved."""
+    from app import license as lic
+    f = tmp_path / "activation.json"
+    monkeypatch.setattr(lic, "_activation_file", lambda: f)
+    for bad in (b"\xff\xfe\x00bad", b"[1]", b"\"text\""):
+        f.write_bytes(bad)
+        assert lic._load_activation() is None
+        lic._save_activation("KEY-1", "fp")
+        assert lic._load_activation()["license_key"] == "KEY-1"

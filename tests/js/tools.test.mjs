@@ -227,3 +227,36 @@ test('Remove and Clear in the file lists can be undone', () => {
     assert.match(source, /listBefore = files\.slice\(\);/, file);
   }
 });
+
+// --- the program's own question boxes (hand test 25 Dec 2026) -------------------------------
+
+test('no question box of the browser: it would show the local address as its title', () => {
+  const files = ['app.js', 'modal.js', 'settings.js', 'tool-helpers.js', 'pdf-view.js',
+    ...readdirSync(path.join(webDir, 'js', 'tools')).map((f) => path.join('tools', f))];
+  for (const file of files) {
+    const source = read('js', file);
+    assert.doesNotMatch(source, /window\.(confirm|alert|prompt)\(/, file);
+  }
+  assert.match(read('js', 'app.js'), /await confirmDiscardUnsavedEdits\(\)/);
+});
+
+test('a file that is opened starts on page 1 in Crop, also when Crop was on another page', () => {
+  const app = read('js', 'app.js');
+  assert.match(app, /async function finishOpening[\s\S]+?window\.docOpened = \(window\.docOpened \|\| 0\) \+ 1;[\s\S]+?await notifyDocumentChanged\(\);/);
+  const crop = read('js', 'tools', 'crop.js');
+  assert.match(crop, /if \(!samePanel \|\| openedSeen !== window\.docOpened\) pageNumber = 1;/);
+  assert.match(crop, /openedSeen = window\.docOpened;/);
+});
+
+// --- Compress to a size (Pro) ----------------------------------------------------------------
+
+test('Compress has a Pro choice "not bigger than N MB", with Stop and the way on to Split by size', () => {
+  const source = read('js', 'tools', 'compress.js');
+  assert.match(source, /class="pro-tag"[\s\S]+value="size"[\s\S]+id="compress-size"[\s\S]+\$\{proTag\}/);
+  assert.match(source, /if \(!proAllowed\(\)\) \{\s+showLicence\(\);/);
+  assert.match(source, /api\.run_compress_to_size\(mb, grey\)/);
+  assert.match(source, /api\.stop_job\(\)/);
+  assert.match(source, /result\.offer_split/);
+  assert.match(source, /value="\$\{escapeHtml\(sizeMb\)\}"/);
+  assert.match(read('js', 'tools', 'split.js'), /if \(window\.splitSizeMb\)/);
+});

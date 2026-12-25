@@ -38,6 +38,12 @@ async function render(panelEl) {
   }
 
   panelEl.innerHTML = template();
+  // Compress could not reach a size: Split by size starts with that size
+  if (window.splitSizeMb) {
+    panelEl.querySelector('#split-size').value = window.splitSizeMb;
+    panelEl.querySelector('input[name="split-mode"][value="size"]').checked = true;
+    window.splitSizeMb = '';
+  }
   const { renderPageThumbnails } = await import('../pdf-view.js');
   await renderPageThumbnails(panelEl.querySelector('#split-preview'));
 
@@ -94,9 +100,9 @@ async function runSplit() {
   runBtn.disabled = true;
   const result = await runJob(status(), 'Working', call);
   if (runBtn.isConnected) runBtn.disabled = false;
-  // Extract and Cut in half make their result the open PDF; the two
-  // "several PDFs" ways do not.
-  await finishJob(result, status, { changedDocument: mode === 'extract' || mode === 'half' });
+  // Cut in half makes its result the open PDF; Extract and the two
+  // "several PDFs" ways leave the open PDF as it is.
+  await finishJob(result, status, { changedDocument: mode === 'half' });
 }
 
 export function init(registerTool) {

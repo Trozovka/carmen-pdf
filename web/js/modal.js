@@ -1,5 +1,6 @@
 // One dialog at a time, in the app's own look. Used by Settings, the
 // password question and "are you sure" questions.
+import { setStatus } from './tool-helpers.js';
 import { escapeHtml } from './util.js';
 
 let onClose = null;
@@ -95,8 +96,7 @@ export function passwordDialog(fileName, tryPassword) {
     const ok = m.querySelector('#open-password-ok');
     const run = async () => {
       ok.disabled = true;
-      out.classList.remove('error');
-      out.textContent = 'Opening...';
+      setStatus(out, 'Opening...');
       let r;
       try {
         r = await tryPassword(input.value);
@@ -109,8 +109,7 @@ export function passwordDialog(fileName, tryPassword) {
         closeModal();
         return;
       }
-      out.classList.add('error');
-      out.textContent = r.error || 'The file could not be opened.';
+      setStatus(out, r.error || 'The file could not be opened.', true);
       input.select();
     };
     ok.addEventListener('click', run);

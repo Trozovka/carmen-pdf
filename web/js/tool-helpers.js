@@ -15,6 +15,8 @@ export function emptyStateHtml() {
 export function setStatus(el, message, isError = false) {
   if (!el) return;
   el.textContent = message;
+  // the line keeps one line of room; a longer message is shown whole here
+  if (message) el.title = message; else el.removeAttribute('title');
   el.classList.remove('working');
   el.classList.toggle('error', isError);
 }
@@ -36,6 +38,7 @@ export async function runJob(statusEl, label, call) {
     if (!statusEl || !statusEl.isConnected) return;
     statusEl.classList.remove('error');
     statusEl.classList.add('working');
+    statusEl.title = `${label}...${extra ? ` ${extra}` : ''}`;
     statusEl.innerHTML = `<span class="progress-bar"></span><span>${escapeHtml(label)}...${extra ? ` ${escapeHtml(extra)}` : ''}</span>`;
   };
   show('');

@@ -2,6 +2,7 @@
 // Check for updates, Suggest an improvement, About. Also keeps the plan
 // tag in the top bar and the PRO tags in the tool list up to date.
 import { closeModal, confirmDialog, openModal } from './modal.js';
+import { setStatus } from './tool-helpers.js';
 import { escapeHtml, plural } from './util.js';
 
 const api = () => window.pywebview.api;
@@ -75,7 +76,7 @@ export function showHowTo() {
       <li><strong>Redact</strong>: draw a box and press Save. It removes the text under the box. Open the result and check it before you send it.</li>
       <li><strong>Page numbers</strong> writes page numbers and a header or footer line on the pages.</li>
       <li><strong>Watermark</strong> puts a text like COPY or DRAFT, or a picture, across the pages.</li>
-      <li><strong>Compress</strong> makes the file smaller. Pictures in the file lose some quality. "Black and white (grey)" makes a colour scan much smaller.</li>
+      <li><strong>Compress</strong> makes the file smaller. Pictures in the file lose some quality. "Black and white (grey)" makes a colour scan much smaller. "Not bigger than 5 MB" (Pro) makes the file fit a mail limit with the best picture quality that fits; when it cannot fit, use Split by size.</li>
       <li><strong>Flatten</strong> makes filled form fields and notes part of the page, so they can not be changed.</li>
       <li><strong>Export</strong> saves each page as a picture (PNG, JPG or TIFF), the text as a text file, or the pictures inside the PDF.</li>
       <li><strong>Document details</strong> changes title, author, subject and keywords.</li>
@@ -128,8 +129,7 @@ export async function showPreferences() {
     } catch {
       r = { ok: false, error: 'The preferences could not be saved.' };
     }
-    out.classList.toggle('error', !r.ok);
-    out.textContent = r.ok ? 'Saved.' : r.error;
+    setStatus(out, r.ok ? 'Saved.' : r.error, !r.ok);
     return r;
   };
   m.querySelectorAll('input[name="pref-output"]').forEach((el) => el.addEventListener('change', () => {
@@ -190,8 +190,7 @@ function showCodeBox(key, first) {
     input.disabled = on || stopped;
   };
   const say = (text, isError) => {
-    out.classList.toggle('error', !!isError);
-    out.textContent = text;
+    setStatus(out, text, !!isError);
   };
   const fail = (r) => {
     if (r.stops) stopped = true;
@@ -239,8 +238,7 @@ function showCodeBox(key, first) {
 
 async function activateKey(key, out, btn) {
   btn.disabled = true;
-  out.classList.remove('error');
-  out.textContent = 'Checking the key...';
+  setStatus(out, 'Checking the key...');
   let r;
   try { r = await api().activate_licence(key, false); } catch { r = { ok: false, error: 'The key could not be checked. Please try again.' }; }
   if (r.ask_move) {
@@ -253,7 +251,7 @@ async function activateKey(key, out, btn) {
     if (!r.ok) { showLicence({ key, error: r.error }); return; }
   }
   btn.disabled = false;
-  if (!r.ok) { out.classList.add('error'); out.textContent = r.error; return; }
+  if (!r.ok) { setStatus(out, r.error, true); return; }
   await refreshLicence();
   closeModal();
   window.showToast('Pro is unlocked on this computer.');
@@ -268,16 +266,16 @@ export function showLicence(opts) {
     <p><strong>${planLine()}.</strong></p>
     ${licenceLines()}
     ${isPro ? `<p>Thank you for buying Pro. Nothing more to do.</p>
-    <div id="licence-status" class="status-message${error ? ' error' : ''}">${escapeHtml(error)}</div>
+    <div id="licence-status" class="status-message${error ? ' error' : ''}" title="${escapeHtml(error)}">${escapeHtml(error)}</div>
     <p class="small">${escapeHtml(status.privacy_line || '')}</p>` : `
     <p>Free for good: Merge PDFs, Images to PDF, Split / Extract, Reorder, Delete Pages, Rotate, Crop,
        Sign with one saved signature, Page numbers, Compress, Flatten, Export, Document details and the password tools.</p>
-    <p>Pro adds the page editor (Edit and Redact), Watermark, and in Sign more saved signatures, initials and
+    <p>Pro adds the page editor (Edit and Redact), Watermark, Compress to a size in MB, and in Sign more saved signatures, initials and
        stamps (ship stamp, company stamp). ${escapeHtml(status.price)}. No subscription.</p>
     <p>Already bought? Paste the licence key from your purchase email.</p>
     <input type="text" id="licence-key" placeholder="Licence key" spellcheck="false">
     ${lostKeyLine()}
-    <div id="licence-status" class="status-message${error ? ' error' : ''}">${escapeHtml(error)}</div>
+    <div id="licence-status" class="status-message${error ? ' error' : ''}" title="${escapeHtml(error)}">${escapeHtml(error)}</div>
     <p class="small">The key is checked once over the internet. After that Pro works offline.
        ${escapeHtml(status.privacy_line || '')}</p>`}
     <div class="modal-actions">
@@ -302,8 +300,8 @@ export function showLicence(opts) {
   });
   const run = () => {
     const k = input.value.trim();
-    out.classList.toggle('error', !k);
-    if (!k) { out.textContent = 'Please enter your licence key.'; return; }
+    if (!k) { setStatus(out, 'Please enter your licence key.', true); return; }
+    out.classList.remove('error');
     activateKey(k, out, btn);
   };
   btn.addEventListener('click', run);
@@ -328,8 +326,7 @@ export function showSuggest() {
   const out = m.querySelector('#suggest-status');
   m.querySelector('#suggest-send').addEventListener('click', async () => {
     const r = await api().open_suggestion_mail(text.value);
-    out.classList.toggle('error', !r.ok);
-    out.textContent = r.ok ? 'Your mail program was opened. Press Send there.' : r.error;
+    setStatus(out, r.ok ? 'Your mail program was opened. Press Send there.' : r.error, !r.ok);
   });
   text.focus();
 }

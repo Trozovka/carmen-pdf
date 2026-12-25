@@ -339,3 +339,16 @@ test('drawn objects are placed by their top-left corner, as the saved boxes are'
   assert.match(edit, /lockRotation: true/);
   assert.doesNotMatch(edit, /origin[XY]:\s*'center'/);
 });
+
+// --- text on a turned page (hand test 25 Dec 2026) ------------------------------------------
+
+test('text that runs down a turned page keeps its way, and its edge check turns with it', () => {
+  const box = { type: 'i-text', text: 'ALPHA page 1', left: 760, top: 60, fontSize: 40, height: 45, width: 270,
+    angle: 90 };
+  assert.equal(objectToOp(box, 0, 1).angle, 90);
+  assert.equal(objectToOp({ ...box, angle: 0 }, 0, 1).angle, undefined);
+  // 842 x 595 page as shown: running down from (760, 60) fits; level it would not
+  assert.equal(textIsOverEdge(box, 842, 595), false);
+  assert.equal(textIsOverEdge({ ...box, angle: 0 }, 842, 595), true);
+  assert.equal(textIsOverEdge({ ...box, top: 400 }, 842, 595), true);
+});

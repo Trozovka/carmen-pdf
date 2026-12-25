@@ -69,7 +69,7 @@ How to sign a paper:
 | Redact (Pro) | Draw a box. Save removes the text under the box |
 | Page numbers | Page numbers (top or bottom; left, centre or right; "1", "Page 1", "1 of N", "Page 1 of N", "1 / N"; start number) and a header and footer line (file name, date, any text) |
 | Watermark (Pro) | A text (COPY, DRAFT, For port clearance only, your own words) or a picture across the pages. Diagonal or straight, three sizes, grey or red, as strong as you choose |
-| Compress | Smaller file; pictures inside lose some quality. "Black and white (grey)" turns pictures and scans grey, which makes a colour scan much smaller |
+| Compress | Smaller file; pictures inside lose some quality. "Black and white (grey)" turns pictures and scans grey, which makes a colour scan much smaller. Pro: "Not bigger than 5 MB" for a mail limit, with the best picture quality that fits; text is never touched. When the size cannot be reached the smallest file is kept and Split by size is offered |
 | Flatten | Filled form fields and notes become part of the page and can not be changed any more |
 | Export | Each page as a PNG, JPG or TIFF picture; all the text as one .txt file; or the pictures stored inside the PDF |
 | Document details | Title, author, subject, keywords |
@@ -141,7 +141,8 @@ The program always opens. There is no key screen at the door.
 - **Free for good:** every tool in the table above that is not marked
   Pro, all of it, with one saved signature plus date and typed text in
   Sign.
-- **Pro:** the page editor (Edit and Redact), Watermark, and in Sign
+- **Pro:** the page editor (Edit and Redact), Watermark, Compress to a
+  size in MB, and in Sign
   more than one saved signature, saved initials and saved stamps (ship
   stamp, company stamp).
 - **Trial:** every new install has all of Pro for 30 days, counted from
@@ -182,6 +183,51 @@ Resizer):
   your keys" (link in Settings > Licence).
 - Nothing the program writes into your PDF files carries your name or
   email.
+
+## New in 2.4.0
+
+- **The place where a photo was taken no longer goes into your PDF.**
+  A phone can store the GPS position inside a photo, so a picture
+  taken on board can show where the ship was. In earlier versions a
+  JPG added to a page in Edit kept it. Now the position is taken out
+  of every photo before it goes into the PDF, and the picture itself
+  stays as it was. A PDF made before still holds it: if you are going
+  to pass it on, make it again with this version.
+- Export text never writes over an earlier file. The new one gets (1),
+  (2) and so on.
+- A form field on two pages: after a change in Edit, every page shows
+  the new words. Before, the second page could keep the old ones.
+- Edit refused the euro sign without saying why. Now it says to write
+  EUR, not the euro sign.
+- Compress to a size in MB (Pro): give the size you need, like 5 MB
+  for a mail, and the pictures are made smaller until the file fits.
+  Text is never touched. When it cannot fit, Split by size is offered.
+- Images to PDF made a phone photo many times bigger. Now the PDF is
+  about the size of its photos.
+- Merge, Extract, Split, Reorder and fronts and backs lost the form
+  fields, bookmarks, title and author. Now they are kept.
+- Cut in half put a dead copy of every form box on the second half.
+  Now each box works on one half only.
+- Redact and the Eraser left a form box, comment or link under the
+  black box in the file. Now it is taken out.
+- Delete Pages left the form fields, notes and links of a deleted page
+  in the file. Now they go with the page.
+- After Extract the program went on with the new file. Now the first
+  file stays open.
+- The question about changes not saved came in a strange box. Now it
+  comes in the program's own box.
+- A damaged or empty file showed inner words. Now it says This file is
+  damaged. or This file is empty.
+- Edit Text on a turned page wrote the text level, over the page edge.
+  Now it runs the same way as the old text.
+- Compress on a small file said 0.00 MB. Now small sizes are in KB.
+- A message or a red warning pushed the boxes under it down. Now the
+  line keeps its room, so nothing moves; a long message ends in ...
+  and shows whole when you hold the mouse over it.
+- A new file opened on the page of the last file. Now it opens on
+  page 1.
+- A damaged licence file stopped a new activation being saved. Now it
+  can always be saved.
 
 ## New in 2.3.1
 

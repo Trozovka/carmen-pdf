@@ -202,14 +202,19 @@ def test_a_free_version_gets_no_licence_file_from_the_clock(d, monkeypatch):
     assert license_mod.status(SEEN_AT)["plan"] == "trial"
 
 
-def test_owner_code_record_and_trial_are_not_touched_by_the_clock(d):
+def test_owner_code_record_is_paused_by_a_clock_set_back_too(d):
+    """Review of 24 Dec 2026: an old record without a signed licence was
+    not held to the clock, so a clock set back kept it past its last
+    day. Now it pauses like a shop licence; the record stays."""
     (d / license_mod.ACTIVATION_FILENAME).write_text(json.dumps(
         {"license_key": "an older record", "fingerprint": license_mod.get_machine_fingerprint(),
          "seen": SEEN_AT, "owner_code_until": SEEN_AT + 10 * DAY}))
     now = SEEN_AT - 5 * DAY
-    assert start(now) is None
-    assert license_mod.status(now)["plan"] == "pro"
-    assert "token" not in record(d)
+    assert start(now) == LINE
+    assert license_mod.status(now)["plan"] != "pro"
+    assert "token" not in record(d) and record(d)["license_key"] == "an older record"
+    assert start(SEEN_AT + DAY) is None
+    assert license_mod.status(SEEN_AT + DAY)["plan"] == "pro"
 
 
 def test_a_token_of_another_computer_is_not_paused_it_is_just_no_licence(d):

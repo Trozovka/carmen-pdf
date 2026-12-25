@@ -4,6 +4,7 @@ import { cropBoxFromDrag, cropPageSpec } from '../util.js';
 
 let panelRef = null;
 let pageNumber = 1; // the page shown, 1-based
+let openedSeen = 0; // window.docOpened when pageNumber was last set for a file
 let pageCount = 0;
 let box = null; // [x0, y0, x1, y1] as parts of the page, or null
 let shown = { width: 0, height: 0 };
@@ -125,7 +126,10 @@ async function render(panelEl) {
     panelEl.innerHTML = emptyStateHtml();
     return;
   }
-  if (!samePanel) pageNumber = 1;
+  // The same page again after Crop's own result; page 1 for a file
+  // that was opened since.
+  if (!samePanel || openedSeen !== window.docOpened) pageNumber = 1;
+  openedSeen = window.docOpened;
   box = null; // the page under an old box is not the same page any more
   panelEl.innerHTML = template();
   wireDrawing();

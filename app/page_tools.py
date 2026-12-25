@@ -16,8 +16,8 @@ from io import BytesIO
 import fitz
 from PIL import Image
 
-from app.edit_ops import unwritable_chars
-from app.pdf_ops import PdfOpsError, count_of
+from app.edit_ops import unwritable_chars, unwritable_message
+from app.pdf_ops import PdfOpsError, count_of, picture_without_details
 
 FONT = "helv"
 BOLD_FONT = "hebo"
@@ -31,10 +31,7 @@ def _to_page(page: fitz.Page, shape):
 def _check_writable(text: str) -> None:
     bad = unwritable_chars(text)
     if bad:
-        raise PdfOpsError(
-            "The built-in font cannot write these letters: " + " ".join(bad[:8]) + " . "
-            "Nothing was changed. Only Latin letters (English and Western European) can be written."
-        )
+        raise PdfOpsError(unwritable_message(bad))
 
 
 def _pages(doc: fitz.Document, pages) -> list[int]:
@@ -63,7 +60,8 @@ def place_picture(page: fitz.Page, x0: float, y0: float, x1: float, y1: float,
     try:
         if xref:
             return page.insert_image(_to_page(page, box), xref=xref, rotate=page.rotation, keep_proportion=False)
-        return page.insert_image(_to_page(page, box), stream=image_bytes, rotate=page.rotation,
+        image_bytes, turn = picture_without_details(image_bytes)
+        return page.insert_image(_to_page(page, box), stream=image_bytes, rotate=(page.rotation + turn) % 360,
                                  keep_proportion=False)
     except PdfOpsError:
         raise
@@ -353,6 +351,50 @@ def trim_margins(doc: fitz.Document, pages=None) -> dict:
 HALF_DIRECTIONS = ("left_right", "top_bottom")
 
 
+def _form_fields_list(doc: fitz.Document):
+    """(object number, key) of the list of form fields, or None."""
+    catalog = doc.pdf_catalog()
+    kind, value = doc.xref_get_key(catalog, "AcroForm")
+    if kind == "dict":  # the form written inside the catalog
+        return (catalog, "AcroForm/Fields") if doc.xref_get_key(catalog, "AcroForm/Fields")[0] == "array" else None
+    if kind != "xref":
+        return None
+    form = int(value.split()[0])
+    kind, value = doc.xref_get_key(form, "Fields")
+    if kind == "array":
+        return form, "Fields"
+    if kind == "xref":
+        return int(value.split()[0]), None
+    return None
+
+
+def _form_boxes_to_one_half(doc: fitz.Document, first: fitz.Page, second: fitz.Page, second_box) -> None:
+    """The copy of a page carries a copy of each form box, but the copy
+    is not part of the form. Each box stays on the half that holds its
+    middle and is a working field there; the other one goes."""
+    originals = [w.xref for w in first.widgets() or []]
+    copies = [w.xref for w in second.widgets() or []]
+    if not originals:
+        return
+    fields = _form_fields_list(doc)
+    for orig_xref, copy_xref in zip(originals, copies):
+        orig = first.load_widget(orig_xref)
+        middle = fitz.Point((orig.rect.x0 + orig.rect.x1) / 2, (orig.rect.y0 + orig.rect.y1) / 2)
+        movable = fields is not None and doc.xref_get_key(copy_xref, "Parent")[0] == "null" \
+            and doc.xref_get_key(orig_xref, "Parent")[0] == "null"
+        if movable and (middle * first.rotation_matrix) in second_box:
+            holder, key = fields
+            listed = doc.xref_get_key(holder, key)[1] if key else doc.xref_object(holder, compressed=True)
+            listed = listed.strip()[:-1] + f" {copy_xref} 0 R]"
+            if key:
+                doc.xref_set_key(holder, key, listed)
+            else:
+                doc.update_object(holder, listed)
+            first.delete_widget(orig)
+        else:
+            second.delete_widget(second.load_widget(copy_xref))
+
+
 def split_in_half(doc: fitz.Document, pages=None, direction: str = "left_right") -> int:
     """Each chosen page (None = all) becomes two pages: its left and
     right half, or its top and bottom half, as shown. For a scan with
@@ -369,6 +411,7 @@ def split_in_half(doc: fitz.Document, pages=None, direction: str = "left_right")
             boxes = (fitz.Rect(0, 0, width, height / 2), fitz.Rect(0, height / 2, width, height))
         if boxes[0].width < MIN_CROP_SIDE or boxes[0].height < MIN_CROP_SIDE:
             raise PdfOpsError(f"Page {index + 1} is too small to split.")
+        _form_boxes_to_one_half(doc, first, second, boxes[1])
         _set_shown_crop(first, boxes[0])
         _set_shown_crop(second, boxes[1])
     return doc.page_count

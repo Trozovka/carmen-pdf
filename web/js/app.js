@@ -1,7 +1,7 @@
 import { forgetDocument, loadCurrentDocument, getLoadedDocument, pictureCounts, releasePagePictures } from './pdf-view.js';
 import { fileToBase64 } from './tool-helpers.js';
 import { setupSettings, proAllowed } from './settings.js';
-import { closeModal, modalIsOpen, passwordDialog, updateNotice } from './modal.js';
+import { closeModal, confirmDialog, modalIsOpen, passwordDialog, updateNotice } from './modal.js';
 import { TOOLS, nextStepText, plural, toolIsAvailable } from './util.js';
 
 const APP_NAME = 'Carmen PDF';
@@ -59,6 +59,7 @@ let documentLoaded = false;
 // Goes up each time the open document changes. The page editor uses it
 // to know whether what it has on screen is still the current document.
 window.docVersion = 0;
+window.docOpened = 0; // how many files were opened (see finishOpening)
 
 function showToast(message, isError = false) {
   const toast = document.getElementById('toast');
@@ -132,9 +133,12 @@ function pageWorkModules() {
 
 // Leaving the page editor or Sign (or opening a different file) with
 // things on the page that are not saved would lose that work: ask first.
-function confirmDiscardUnsavedEdits() {
+// The program's own box: the browser's box would show the local
+// address as its title.
+async function confirmDiscardUnsavedEdits() {
   if (pageWorkModules().some((m) => m.hasUnsavedChanges())) {
-    return window.confirm('You have changes on the page that are not saved. They will be lost. Continue?');
+    return confirmDialog('Changes not saved',
+      'You have changes on the page that are not saved. They will be lost. Continue?', 'Continue');
   }
   return true;
 }
@@ -167,7 +171,7 @@ async function switchTool(name) {
   if (!toolIsAvailable(name, documentLoaded)) name = 'home';
   const from = panelOf(activeTool);
   const leavingPageWork = PAGE_WORK_TOOLS.includes(from) && panelOf(name) !== from;
-  if (leavingPageWork && !confirmDiscardUnsavedEdits()) return;
+  if (leavingPageWork && !(await confirmDiscardUnsavedEdits())) return;
   if (leavingPageWork) await discardEditorChanges(from);
 
   activeTool = name;
@@ -262,11 +266,13 @@ async function finishOpening(result) {
   }
   discardPageWork();
   lastResult = null;
+  // a file that is opened (not a tool result) starts on its first page
+  window.docOpened = (window.docOpened || 0) + 1;
   await notifyDocumentChanged();
 }
 
 async function loadDroppedFile(file) {
-  if (!confirmDiscardUnsavedEdits()) return;
+  if (!(await confirmDiscardUnsavedEdits())) return;
   const base64 = await fileToBase64(file);
   await finishOpening(await window.pywebview.api.load_pdf_bytes(file.name, base64));
 }
@@ -320,13 +326,13 @@ function setupGlobalDragAndDrop() {
 }
 
 async function openFileViaBrowse() {
-  if (!confirmDiscardUnsavedEdits()) return;
+  if (!(await confirmDiscardUnsavedEdits())) return;
   await finishOpening(await window.pywebview.api.browse_pdf());
 }
 window.openFileViaBrowse = openFileViaBrowse;
 
 async function closeFile() {
-  if (!confirmDiscardUnsavedEdits()) return;
+  if (!(await confirmDiscardUnsavedEdits())) return;
   discardPageWork();
   const r = await window.pywebview.api.close_document();
   if (!r.ok) {

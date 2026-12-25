@@ -15,9 +15,12 @@ PyMuPDF itself works on the page as it is stored, so every function here
 goes through _to_page() on the way in and _to_view() on the way out. For
 a page that is not turned both do nothing.
 """
+import math
 import re
 
 import fitz
+
+from app.pdf_ops import PdfOpsError, picture_without_details
 
 DEFAULT_FONT = "helv"
 
@@ -66,14 +69,24 @@ def unwritable_chars(text: str) -> list[str]:
     return bad
 
 
+def unwritable_message(bad: list[str]) -> str:
+    """What the user is told when the built-in font cannot write some
+    letters. What to do comes first (the line may be cut on a small
+    screen). The euro sign is named: it is Western European money, but
+    the built-in fonts do not have it."""
+    others = [c for c in bad if c != "\u20ac"]
+    if "\u20ac" in bad and not others:
+        return "Write EUR, not the euro sign. The built-in font has no euro sign. Nothing was changed."
+    advice = "Use only Latin letters (English and Western European)."
+    if "\u20ac" in bad:
+        advice = "Write EUR, not the euro sign, and use only Latin letters (English and Western European)."
+    return advice + " The built-in font cannot write these letters: " + " ".join(bad[:8]) + " . Nothing was changed."
+
+
 def _refuse_unwritable(text: str) -> None:
     bad = unwritable_chars(text)
     if bad:
-        sample = " ".join(bad[:8])
-        raise EditOpsError(
-            "The built-in font cannot write these letters: " + sample + " . "
-            "Nothing was changed. Only Latin letters (English and Western European) can be written."
-        )
+        raise EditOpsError(unwritable_message(bad))
 
 
 def _get_page(doc: fitz.Document, page_index: int) -> fitz.Page:
@@ -125,13 +138,16 @@ def add_text(
     font_family: str = "Helvetica",
     bold: bool = False,
     italic: bool = False,
+    angle: float = 0,
 ) -> None:
     """Writes text with its top-left corner at (x, y). font_size is in
     PDF points. The text is written line by line exactly as it is
     given: the page view has already wrapped it, and every line break
     in `text` is a line break in the file. Text that would go over an
     edge of the page is refused, so nothing is ever written where it
-    cannot be seen."""
+    cannot be seen. angle: the text runs this many degrees clockwise on
+    the page as shown (0, 90, 180 or 270; anything else counts as 0),
+    so changed text on a turned page runs the way the old text ran."""
     if not text.strip():
         raise EditOpsError("Enter some text first.")
     _refuse_unwritable(text)
@@ -141,20 +157,41 @@ def add_text(
     lines = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ").split("\n")
     while lines and not lines[-1].strip():
         lines.pop()
-    baselines = [y + (FIRST_BASELINE + LINE_STEP * i) * font_size for i in range(len(lines))]
+    angle = _right_angle(angle)
+    along, down = _TEXT_DIRECTIONS[angle]  # along the line, and from one line to the next, as shown
+    top_left = fitz.Point(x, y)
+    starts = [top_left + down * ((FIRST_BASELINE + LINE_STEP * i) * font_size) for i in range(len(lines))]
     widest = max(fitz.get_text_length(line.rstrip(), fontname, font_size) for line in lines)
     shown = page.rect  # the page as the user sees it
-    if (x < -EDGE_TOLERANCE or y < -EDGE_TOLERANCE or x + widest > shown.width + EDGE_TOLERANCE
-            or baselines[-1] > shown.height + EDGE_TOLERANCE):
+    corners = (top_left, top_left + along * widest, starts[-1], starts[-1] + along * widest)
+    if any(c.x < -EDGE_TOLERANCE or c.y < -EDGE_TOLERANCE or c.x > shown.width + EDGE_TOLERANCE
+           or c.y > shown.height + EDGE_TOLERANCE for c in corners):
         raise EditOpsError(
-            f"The text \"{_short(text)}\" goes over the edge of the page. "
-            "Move it, or make its box narrower so the lines break earlier."
+            f"Move the text \"{_short(text)}\" or make its box narrower: it goes over the edge of the page."
         )
-    for line, baseline in zip(lines, baselines):
+    for line, start in zip(lines, starts):
         if not line.strip():
             continue
-        page.insert_text(_to_page(page, fitz.Point(x, baseline)), line, fontsize=font_size, color=color,
-                         fontname=fontname, rotate=page.rotation)
+        page.insert_text(_to_page(page, start), line, fontsize=font_size, color=color,
+                         fontname=fontname, rotate=(page.rotation - angle) % 360)
+
+
+# For text that runs 0, 90, 180 or 270 degrees clockwise on the page as
+# shown: the step along a line, and the step from a line to the next.
+_TEXT_DIRECTIONS = {
+    0: (fitz.Point(1, 0), fitz.Point(0, 1)),
+    90: (fitz.Point(0, 1), fitz.Point(-1, 0)),
+    180: (fitz.Point(-1, 0), fitz.Point(0, -1)),
+    270: (fitz.Point(0, -1), fitz.Point(1, 0)),
+}
+
+
+def _right_angle(angle) -> int:
+    try:
+        angle = round(float(angle)) % 360
+    except (TypeError, ValueError):
+        return 0
+    return angle if angle in _TEXT_DIRECTIONS else 0
 
 
 def add_rectangle(
@@ -202,8 +239,27 @@ def redact_area(
     exact bounding box to clear. The user-facing Eraser tool uses
     erase_stroke() below instead (freehand, not a single rectangle)."""
     page = _get_page(doc, page_index)
-    page.add_redact_annot(_box(page, x0, y0, x1, y1), fill=fill)
+    area = _box(page, x0, y0, x1, y1)
+    _remove_under(page, [area])
+    page.add_redact_annot(area, fill=fill)
     page.apply_redactions()
+
+
+def _remove_under(page: fitz.Page, areas: list[fitz.Rect]) -> None:
+    """Form boxes, comments, links and attachments that touch the black
+    go out of the file with what they hold: apply_redactions() leaves
+    them, so a form value would stay in sight and in the file."""
+    def touched(rect) -> bool:
+        rect = fitz.Rect(rect)
+        return any(rect.intersects(area) for area in areas)
+
+    for xref in [w.xref for w in page.widgets() or [] if touched(w.rect)]:
+        page.delete_widget(page.load_widget(xref))
+    for xref in [a.xref for a in page.annots() or []
+                 if a.type[0] != fitz.PDF_ANNOT_REDACT and touched(a.rect)]:
+        page.delete_annot(page.load_annot(xref))
+    for link in [link for link in page.get_links() if touched(_to_page(page, _link_box(page.parent, page, link)))]:
+        page.delete_link(link)
 
 
 def erase_stroke(
@@ -227,8 +283,10 @@ def erase_stroke(
         raise EditOpsError("Drag to erase something first.")
     page = _get_page(doc, page_index)
     half = brush_width / 2
-    for x, y in points:
-        page.add_redact_annot(_box(page, x - half, y - half, x + half, y + half), fill=fill)
+    areas = [_box(page, x - half, y - half, x + half, y + half) for x, y in points]
+    _remove_under(page, areas)
+    for area in areas:
+        page.add_redact_annot(area, fill=fill)
     page.apply_redactions()
 
 
@@ -253,7 +311,9 @@ def get_text_spans(doc: fitz.Document, page_index: int) -> list[dict]:
             for span in line.get("spans", []):
                 if not span["text"].strip():
                     continue
+                way = _to_view(page, fitz.Point(line["dir"])) - _to_view(page, fitz.Point(0, 0))
                 spans.append({
+                    "angle": _right_angle(math.degrees(math.atan2(way.y, way.x))),
                     "text": span["text"],
                     "bbox": list(_to_view(page, fitz.Rect(span["bbox"]))),
                     "origin": list(_to_view(page, fitz.Point(span["origin"]))),
@@ -317,18 +377,39 @@ def get_form_fields(doc: fitz.Document, page_index: int) -> list[dict]:
             "value": widget.field_value,
             "rect": list(_to_view(page, widget.rect)),
             "choices": widget.choice_values or [],
+            "xref": widget.xref,
         })
     return fields
 
 
-def fill_form_field(doc: fitz.Document, page_index: int, field_name: str, value) -> None:
+def fill_form_field(doc: fitz.Document, page_index: int, field_name: str, value, xref: int = 0) -> None:
+    """Gives the field its new value and draws EVERY box of the field
+    again, on every page: a field can have boxes on several pages (the
+    ship's name on each page of a form), and a box not drawn again
+    would still show and print the old words. xref names the box that
+    was used (a radio button: the one chosen); without it the first box
+    of the field on the page."""
     page = _get_page(doc, page_index)
-    for widget in page.widgets() or []:
-        if widget.field_name == field_name:
-            widget.field_value = value
+    boxes = [w for w in page.widgets() or [] if w.field_name == field_name]
+    chosen = next((w for w in boxes if w.xref == xref), boxes[0] if boxes else None)
+    if chosen is None:
+        raise EditOpsError(f'No form field named "{field_name}" on this page.')
+    pages = [doc[i] for i in range(doc.page_count)]  # held, so their boxes stay usable
+    others = [w for other in pages for w in other.widgets() or []
+              if w.field_name == field_name and w.xref != chosen.xref]
+    if chosen.field_type == fitz.PDF_WIDGET_TYPE_RADIOBUTTON:
+        # one button of the group on, every other one off, wherever it is
+        for widget in others:
+            widget.field_value = False
             widget.update()
-            return
-    raise EditOpsError(f'No form field named "{field_name}" on this page.')
+        chosen.field_value = bool(value)
+        chosen.update()
+        return
+    chosen.field_value = value
+    chosen.update()
+    for widget in others:
+        widget.field_value = value
+        widget.update()
 
 
 def add_form_field(
@@ -446,7 +527,11 @@ def add_image(
 ) -> None:
     page = _get_page(doc, page_index)
     try:
-        page.insert_image(_box(page, x0, y0, x1, y1), stream=image_bytes, rotate=page.rotation,
+        image_bytes, turn = picture_without_details(image_bytes)
+    except PdfOpsError as e:
+        raise EditOpsError(str(e)) from e
+    try:
+        page.insert_image(_box(page, x0, y0, x1, y1), stream=image_bytes, rotate=(page.rotation + turn) % 360,
                           keep_proportion=False)
     except Exception as e:
         raise EditOpsError(f"Could not place this image: {e}") from e
@@ -483,7 +568,7 @@ def _refuse_bad_plan(doc: fitz.Document, plan) -> None:
         end = span["origin"][0] + fitz.get_text_length(new_text, DEFAULT_FONT, span["font_size"])
         if end > page.rect.width + EDGE_TOLERANCE and end > span["bbox"][2] + EDGE_TOLERANCE:
             raise EditOpsError(
-                f"With the new text the line \"{_short(new_text)}\" on page {page_index + 1} would go over "
+                f"Write a shorter text: the line \"{_short(new_text)}\" on page {page_index + 1} would go over "
                 "the edge of the page. Nothing was changed."
             )
 

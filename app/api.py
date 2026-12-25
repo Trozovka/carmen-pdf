@@ -234,6 +234,16 @@ def remove_stale_session_dirs(keep: Path | None = None, temp_root: Path | None =
     return removed
 
 
+def _cannot_open(path) -> str:
+    """The message for a file that cannot be opened as a PDF."""
+    try:
+        if Path(path).stat().st_size == 0:
+            return "This file is empty."
+    except OSError:
+        return "This file could not be read."
+    return "This file is damaged."
+
+
 def _dialog_path(picked) -> str | None:
     """pywebview gives a file dialog result as a string or as a tuple,
     depending on the dialog and the version."""
@@ -286,6 +296,9 @@ class Api:
         # The saved signature or stamp removed last, for Undo.
         self._removed_mark: dict | None = None
         self._tidy_timer: threading.Timer | None = None
+        # Set by stop_job(): a long job that can be stopped stops at its
+        # next page (Compress to a size).
+        self._stop_asked = False
 
     def set_window(self, window) -> None:
         self._window = window
@@ -526,8 +539,8 @@ class Api:
             return {"ok": False, "error": "Could not read the dropped file."}
         try:
             fitz.open(str(dest)).close()  # validate it's actually a readable PDF
-        except Exception as e:
-            return {"ok": False, "error": f"Could not open this PDF: {e}"}
+        except Exception:
+            return {"ok": False, "error": _cannot_open(dest)}
         return {"ok": True, "path": str(dest)}
 
     def save_temp_image(self, filename: str, base64_data: str) -> dict:
@@ -554,8 +567,8 @@ class Api:
         name = display_name or Path(path).name
         try:
             doc = fitz.open(stream=Path(path).read_bytes(), filetype="pdf")
-        except Exception as e:
-            return {"ok": False, "error": f"Could not open this PDF: {e}"}
+        except Exception:
+            return {"ok": False, "error": _cannot_open(path)}
 
         opened_with = None
         if doc.needs_pass:
@@ -575,8 +588,8 @@ class Api:
                 plain = doc.tobytes(encryption=fitz.PDF_ENCRYPT_NONE)
                 doc.close()
                 doc = fitz.open(stream=plain, filetype="pdf")
-            except Exception as e:
-                return {"ok": False, "error": f"Could not open this PDF: {e}"}
+            except Exception:
+                return {"ok": False, "error": _cannot_open(path)}
             opened_with = password
 
         self._pending_open = None
@@ -683,14 +696,17 @@ class Api:
         return output_paths.get_output_dir()
 
     def _resolve_output_path(self, filename: str, suffix: str = ".pdf",
-                             file_types: tuple = ("PDF files (*.pdf)",)) -> Path:
+                             file_types: tuple = ("PDF files (*.pdf)",), fresh: bool = False) -> Path:
         """Where to write the result named `filename`. With "ask each
         time" this is a Save As dialog (the dialog itself asks before it
         replaces a file). Otherwise: the exact path already claimed by
         this document's lineage if `filename` matches a prior step (so
         Compress -> Rotate -> Edit Save keeps writing the same result
         file), else a fresh collision check, so a file that was there
-        before -- the user's original included -- is never overwritten."""
+        before -- the user's original included -- is never overwritten.
+        fresh=True for a tool whose result is NOT the next open document
+        (Extract, text): it never writes over a file, its own last result
+        included, and does not join the lineage."""
         if self._output_mode() == "ask" and self._window is not None:
             start = self._source_dir if self._source_dir is not None else Path.home()
             picked = _dialog_path(self._window.create_file_dialog(
@@ -702,14 +718,16 @@ class Api:
             candidate = Path(picked)
             if candidate.suffix.lower() != suffix:
                 candidate = candidate.with_name(candidate.name + suffix)
-            self.output_paths_this_lineage.add(candidate)
+            if not fresh:
+                self.output_paths_this_lineage.add(candidate)
             return candidate
 
         out_dir = self._output_dir()
         candidate = out_dir / filename
-        if candidate not in self.output_paths_this_lineage and candidate.exists():
+        if (fresh or candidate not in self.output_paths_this_lineage) and candidate.exists():
             candidate = output_paths.resolve_collision(out_dir, filename)
-        self.output_paths_this_lineage.add(candidate)
+        if not fresh:
+            self.output_paths_this_lineage.add(candidate)
         return candidate
 
     def _resolve_output_folder(self) -> Path:
@@ -985,10 +1003,13 @@ class Api:
             return self._result(f"Made {len(results)} file{'' if len(results) == 1 else 's'}.", None, out_dir,
                                 output_paths=[str(p) for p in results])
 
-        out_path = self._run_file_tool(
-            f"{stem}_extracted.pdf",
-            lambda tmp: pdf_ops.extract_pages(src_path, pdf_ops.flatten_groups(groups), tmp),
-        )
+        # The new file is written beside; the open PDF stays the open
+        # one, as with Split into files, so a second Extract takes its
+        # pages from the same file.
+        out_path = self._resolve_output_path(f"{stem}_extracted.pdf", fresh=True)
+        self._commit(out_path,
+                     lambda tmp: pdf_ops.extract_pages(src_path, pdf_ops.flatten_groups(groups), tmp),
+                     self._password)
         return self._result("Pages extracted.", out_path, page_count=self.doc.page_count)
 
     def _write_parts(self, parts: list[Path], out_dir: Path, stem: str) -> list[Path]:
@@ -1115,14 +1136,67 @@ class Api:
                                               grayscale=bool(grayscale)))
 
         out_path = self._run_file_tool(self.original_name, produce)
-        before_mb = sizes["original_size"] / (1024 * 1024)
-        after_mb = sizes["compressed_size"] / (1024 * 1024)
+        before = pdf_ops.size_text(sizes["original_size"])
+        after = pdf_ops.size_text(sizes["compressed_size"])
         if sizes["compressed_size"] >= sizes["original_size"]:
-            text = f"This file could not be made smaller ({before_mb:.2f} MB)."
+            text = f"This file could not be made smaller ({before})."
         else:
-            text = f"From {before_mb:.2f} MB down to {after_mb:.2f} MB."
+            text = f"From {before} down to {after}."
         return self._result(text, out_path, original_size=sizes["original_size"],
                             compressed_size=sizes["compressed_size"])
+
+    def stop_job(self) -> dict:
+        """The Stop button of a long job. Not a job itself: it must work
+        while the job holds the lock."""
+        self._stop_asked = True
+        return {"ok": True}
+
+    @_job
+    def run_compress_to_size(self, max_mb: float, grayscale: bool = False) -> dict:
+        """Pro. The file not bigger than max_mb megabytes, with the best
+        picture quality that fits (see pdf_ops.compress_to_size). When
+        it cannot be reached the smallest result is kept, and Split by
+        size is offered."""
+        blocked = self._require_pro("Compress to a size is") or self._require_document()
+        if blocked:
+            return blocked
+        try:
+            max_mb = float(max_mb)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Type the largest size in MB, like 5."}
+        if not pdf_ops.MIN_PART_MB <= max_mb <= pdf_ops.MAX_PART_MB:
+            return {"ok": False, "error": "Type the largest size in MB, like 5."}
+        max_bytes = int(max_mb * 1024 * 1024)
+        if self._password:
+            max_bytes -= 4096  # room for what the password adds
+        self._stop_asked = False
+        src_path = self._materialize_current_doc()
+        work_dir = Path(tempfile.mkdtemp(prefix="compress_", dir=self.session_dir))
+        try:
+            sizes = pdf_ops.compress_to_size(src_path, max_bytes, work_dir, progress=self._set_progress,
+                                             grayscale=bool(grayscale), should_stop=lambda: self._stop_asked)
+            before = pdf_ops.size_text(sizes["original_size"])
+            if sizes["best"] is None:
+                if sizes["reached"]:
+                    text = f"This file is already not bigger than {max_mb:g} MB ({before}). Nothing was changed."
+                else:
+                    text = (f"This file could not be made smaller ({before}): it has no pictures that can be "
+                            "made smaller. Use Split by size to send it in parts.")
+                return {"ok": True, "message": text, "output_path": None, "output_dir": None,
+                        "unchanged": True, "offer_split": not sizes["reached"], "max_mb": max_mb}
+            best = sizes["best"]
+            out_path = self._run_file_tool(self.original_name, lambda tmp: shutil.copyfile(best, tmp))
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        after = pdf_ops.size_text(sizes["compressed_size"])
+        if sizes["reached"]:
+            text = f"From {before} down to {after}: not bigger than {max_mb:g} MB."
+        else:
+            text = (f"Could not get it down to {max_mb:g} MB. The smallest is {after} (from {before}); "
+                    "it is saved. Text and drawings cannot be made smaller. Use Split by size to send it in parts.")
+        return self._result(text, out_path, original_size=sizes["original_size"],
+                            compressed_size=sizes["compressed_size"], reached=sizes["reached"],
+                            offer_split=not sizes["reached"], max_mb=max_mb)
 
     # --- pages to pictures ---------------------------------------------------
 
@@ -1185,7 +1259,7 @@ class Api:
         draft = self.session_dir / "text.txt"
         try:
             counted = pdf_ops.extract_text(src_path, str(draft), progress=self._set_progress)
-            out_path = self._resolve_output_path(f"{stem}.txt", ".txt", ("Text files (*.txt)",))
+            out_path = self._resolve_output_path(f"{stem}.txt", ".txt", ("Text files (*.txt)",), fresh=True)
             # not a PDF: no password is put on it, and it does not become the open document
             self._commit(out_path, lambda tmp: shutil.copyfile(draft, tmp), None)
         finally:
@@ -1709,7 +1783,8 @@ class Api:
             if kind == "text":
                 edit_ops.add_text(self.doc, page, op["x"], op["y"], op["text"], op.get("font_size", 14),
                                   _hex_to_rgb01(op.get("color")) or (0, 0, 0),
-                                  op.get("font_family", "Helvetica"), bool(op.get("bold")), bool(op.get("italic")))
+                                  op.get("font_family", "Helvetica"), bool(op.get("bold")), bool(op.get("italic")),
+                                  op.get("angle", 0))
             elif kind == "shape":
                 func = edit_ops.add_ellipse if op.get("shape") == "ellipse" else edit_ops.add_rectangle
                 func(self.doc, page, op["x0"], op["y0"], op["x1"], op["y1"],
@@ -1789,11 +1864,11 @@ class Api:
         return {"ok": True, "fields": edit_ops.get_form_fields(self.doc, page_index)}
 
     @_serial
-    def edit_fill_form_field(self, page_index: int, field_name: str, value) -> dict:
+    def edit_fill_form_field(self, page_index: int, field_name: str, value, xref: int = 0) -> dict:
         blocked = self._edit_gate()
         if blocked:
             return blocked
-        edit_ops.fill_form_field(self.doc, page_index, field_name, value)
+        edit_ops.fill_form_field(self.doc, page_index, field_name, value, int(xref or 0))
         self.edit_dirty = True
         return {"ok": True}
 

@@ -431,7 +431,7 @@ async function refreshFormFields(entry) {
 
 function buildFieldInput(field, entry) {
   const commit = async (value) => {
-    const result = await window.pywebview.api.edit_fill_form_field(entry.pageIndex, field.name, value);
+    const result = await window.pywebview.api.edit_fill_form_field(entry.pageIndex, field.name, value, field.xref || 0);
     if (!result.ok) window.showToast(result.error, true);
     dirty = true;
   };
@@ -881,10 +881,16 @@ function startEditingExistingSpan(fabricCanvas, entry, pointer) {
   whiteout.customRedactColor = '#ffffff';
   fabricCanvas.add(whiteout);
 
+  // On a turned page the old text may run down or up the page as
+  // shown: the new text runs the same way. The first baseline of a
+  // text box is this far under its top, across the line.
+  const angle = span.angle || 0;
+  const rad = (angle * Math.PI) / 180;
+  const lift = span.font_size * TEXT_FIRST_BASELINE;
   const textbox = new fabric.IText(span.text, {
-    left: span.origin[0] / entry.scale,
-    // the first baseline of a text box is this far under its top
-    top: (span.origin[1] - span.font_size * TEXT_FIRST_BASELINE) / entry.scale,
+    left: (span.origin[0] + lift * Math.sin(rad)) / entry.scale,
+    top: (span.origin[1] - lift * Math.cos(rad)) / entry.scale,
+    angle,
     fontSize: span.font_size / entry.scale,
     fill: span.color,
     fontFamily: 'Helvetica, Arial, sans-serif',
@@ -1054,7 +1060,7 @@ function warnIfOverEdge(obj, entry) {
   }
 }
 
-const OVER_EDGE_TEXT = 'This text goes over the edge of the page. Move it, or make its box narrower. Save does not write text outside the page.';
+const OVER_EDGE_TEXT = 'Move this text or make its box narrower: it goes over the edge of the page. Save does not write text outside the page.';
 
 async function runFindAndReplace() {
   const status = () => panelRef.querySelector('#edit-replace-status');

@@ -1144,8 +1144,9 @@ def test_api_export_text(api, tmp_path):
     assert api.get_document_info()["name"] == "manual.pdf" and api.doc.page_count == 2
     assert api.open_result(result["output_path"], "folder")["ok"] in (True, False)  # known to the app
     assert result["output_path"] in api._produced
-    # a second run on the same open PDF writes its own text file again, as the PDF tools do
-    assert Path(api.run_export_text()["output_path"]).name == "manual.txt"
+    # a second run never writes over the first text file: it gets a name of its own
+    assert Path(api.run_export_text()["output_path"]).name == "manual (1).txt"
+    assert out.exists()
 
 
 def test_api_export_text_never_replaces_a_file_that_was_there(api, tmp_path):

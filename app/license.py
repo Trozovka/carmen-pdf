@@ -217,9 +217,10 @@ def _load_activation() -> dict | None:
     if not f.is_file():
         return None
     try:
-        return json.loads(f.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # ValueError covers bad JSON and bytes that are not UTF-8
         return None
+    return data if isinstance(data, dict) else None
 
 
 def _write_record(data: dict) -> None:
@@ -278,12 +279,13 @@ def _seen_of(record: dict | None) -> float | None:
 
 def _keep_seen(seen: float) -> None:
     """Remembers the time, in the licence file too when there is a shop
-    licence (a free version that never had a key gets no file)."""
+    licence or an old record without a signed licence (a free version
+    that never had a key gets no file)."""
     global _seen
     _seen = float(seen)
     try:
         record = _load_activation()
-        if record and record.get("token"):
+        if record and (record.get("token") or is_owner_code_record(record)):
             _write_record(dict(record, seen=int(seen)))
     except OSError:
         pass  # a full or locked disk must never cost Pro in this session
@@ -330,8 +332,11 @@ def check_clock(now: float | None = None) -> bool:
     record = _load_activation() or {}
     _seen = _seen_of(record)
     genuine = _genuine_token(record.get("token"), now) is not None
+    # an old record without a signed licence is held to the clock too:
+    # else a clock set back would keep it past OLD_RECORD_LAST_DAY
+    held = genuine or is_owner_code_record(record)
     latest = _latest_seen(now)
-    _clock_back = bool(genuine and latest is not None
+    _clock_back = bool(held and latest is not None
                        and now < latest - licence_server.CLOCK_SLACK_SECONDS)
     if _clock_back:
         _seen = latest  # in this session only: the file is not changed
@@ -450,6 +455,8 @@ def has_valid_local_activation(now: float | None = None) -> bool:
         return _token_payload(record.get("token"), now) is not None
     if record.get("fingerprint") != get_machine_fingerprint():
         return False
+    if _clock_back:
+        return False  # paused for this start (see check_clock)
     return now < owner_code_until(record, now)
 
 
@@ -849,7 +856,7 @@ def _trial_copy_file() -> Path:
 
 def _trial_copy_check(started: float) -> str:
     """Ties the second copy to this program on this computer."""
-    text = f"{APP_DATA_FOLDER_NAME}:{get_machine_fingerprint()}:{started!r}"
+    text = f"{APP_DATA_FOLDER_NAME}:{get_machine_fingerprint()}:{float(started)!r}"
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
 

@@ -230,3 +230,29 @@ def test_shop_licence_unchanged(setup):
     # a shop key without its token is still no licence (as before)
     write(folder, license_key=SHOP_KEY, fingerprint=license_mod.get_machine_fingerprint())
     assert license_mod.has_valid_local_activation() is False
+
+
+@pytest.mark.parametrize("key", [OWNER_CODE, OLD_SHOP_KEY])
+def test_a_clock_set_back_does_not_stretch_an_old_record_past_the_last_day(d, key):
+    """A record with no signed licence keeps the latest time seen too: a
+    start with the clock more than 48 hours behind it pauses Pro, as for
+    a shop licence, so setting the clock back before 1 April 2027 does
+    not keep Pro going."""
+    started_trial(d, 400, NOW)
+    write(d, license_key=key, fingerprint=license_mod.get_machine_fingerprint())
+
+    def start(now):
+        license_mod._seen, license_mod._clock_back = None, False
+        license_mod.begin_session(now)
+        return license_mod.status(now)["plan"]
+
+    try:
+        assert start(NOW) == "pro"
+        assert read(d)["seen"] == int(NOW)
+        assert start(NOW + 5 * DAY) == "pro"
+        assert start(NOW - 3 * DAY) == "free"       # set back: paused, nothing deleted
+        assert read(d)["license_key"] == key and read(d)["seen"] == int(NOW + 5 * DAY)
+        assert start(NOW + 5 * DAY - 47 * 3600) == "pro"  # within 48 hours: no pause
+        assert start(NOW + 6 * DAY) == "pro"
+    finally:
+        license_mod._seen, license_mod._clock_back = None, False

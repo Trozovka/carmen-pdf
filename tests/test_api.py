@@ -2,6 +2,8 @@ import base64
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import fitz
+
 import pytest
 
 from app.api import Api
@@ -166,15 +168,16 @@ def test_run_merge_combines_and_becomes_current_document(api, make_pdf):
     assert api.original_name == "merged.pdf"
 
 
-def test_run_split_extract_mode_updates_current_document(api, make_pdf):
+def test_run_split_extract_mode_leaves_current_document_open(api, make_pdf):
     path = make_pdf("src.pdf", 5)
     _load(api, path)
 
     result = api.run_split("extract", "1,3")
 
     assert result["ok"] is True
-    assert result["page_count"] == 2
-    assert api.doc.page_count == 2
+    assert fitz.open(result["output_path"]).page_count == 2
+    assert result["page_count"] == 5
+    assert api.doc.page_count == 5
 
 
 def test_run_split_separate_files_mode_leaves_current_document_unchanged(api, make_pdf):

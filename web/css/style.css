@@ -515,7 +515,6 @@ input[type="radio"], input[type="checkbox"] {
 
 .modal .status-message {
   margin: 0 0 12px;
-  min-height: 0;
 }
 
 .howto-steps, .howto-list {
@@ -694,15 +693,19 @@ input[type="radio"], input[type="checkbox"] {
   color: var(--muted);
 }
 
+/* The message line keeps the room of one line, with or without a
+   message, so nothing under it moves when a message comes or goes. A
+   message too long for the line ends in ...; all of it is in the
+   tooltip (setStatus puts it there). */
 .status-message {
   margin: 0 0 14px;
   color: var(--teal);
-  white-space: pre-line;
   line-height: 1.4;
-}
-
-.status-message:empty {
-  display: none;
+  height: 1.4em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  contain: inline-size; /* nor does its width follow the text */
 }
 
 .status-message.error {
@@ -716,6 +719,12 @@ input[type="radio"], input[type="checkbox"] {
   align-items: center;
   gap: 12px;
   color: var(--text);
+}
+
+.status-message.working > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .progress-bar {
@@ -859,6 +868,12 @@ input[type="radio"], input[type="checkbox"] {
 .edit-toolbar > .status-message {
   flex-basis: 100%;
   margin: 0;
+}
+
+/* the line after Replace All: its room is kept in the row as well */
+.edit-tool-group > .status-message {
+  flex: 1 1 200px;
+  min-width: 0;
 }
 
 .edit-subtoolbar {
